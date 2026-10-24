@@ -1,0 +1,113 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"   # Puerto AMQP
+      - "15672:15672" # Dashboard de administración
+    networks:
+      - wikipedia_network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 5
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    container_name: gateway
+    ports:
+      - "8080:8080" # Puerto de escucha de clientes TCP
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  year_filter:
+    build:
+      context: .
+      dockerfile: workers/year_filter/Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  bio_filter:
+    build:
+      context: .
+      dockerfile: workers/bio_filter/Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  word_cleaner:
+    build:
+      context: .
+      dockerfile: workers/word_cleaner/Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  word_counter:
+    build:
+      context: .
+      dockerfile: workers/word_counter/Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  article_word_counter:
+    build:
+      context: .
+      dockerfile: workers/article_word_counter/Dockerfile
+    deploy:
+      replicas: 2
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  count_aggregation:
+    build:
+      context: .
+      dockerfile: workers/count_aggregation/Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  mean_aggregation:
+    build:
+      context: .
+      dockerfile: workers/mean_aggregation/Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  join:
+    build:
+      context: .
+      dockerfile: workers/join/Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+networks:
+  wikipedia_network:
+    driver: bridge
