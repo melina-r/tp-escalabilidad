@@ -33,6 +33,9 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=year_filter_queue
     networks:
       - wikipedia_network
 

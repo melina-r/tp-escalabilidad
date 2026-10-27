@@ -1,6 +1,13 @@
 """
 Código del cliente: lectura del dataset + solicitudes
 Actualmente dejo este código dummy para probar el docker-compose
+
+1. descargar ambos datasets en paralelo
+2. Crear una cola de mensajes general para recibir los datos de ambos datasets
+3. seleccionar un subset de datos de cada dataset en paralelo y enviarlos a la cola de mensajes
+4. parsear los datos de la cola y enviar solicitudes al gateway
+5. recibir respuestas y persistirlas en un archivo de salida
+
 """
 import os
 import signal
