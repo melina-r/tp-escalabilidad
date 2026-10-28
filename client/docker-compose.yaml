@@ -1,42 +1,22 @@
-client_1:
-  build:
-    context: .
-    dockerfile: client/Dockerfile
-  container_name: client_1
-  environment:
+services:
+  client_1:
+    build:
+      context: ..
+      dockerfile: client/Dockerfile
+    container_name: client_1
+    environment:
       - CLIENT_ID=1
       - SERVER_HOST=gateway
       - SERVER_PORT=8080
       - INPUT_FILE=/app/dataset/input.csv
       - OUTPUT_FILE=/output/output.csv
       - PYTHONUNBUFFERED=1
-  volumes:
-    - ./dataset:/app/dataset:ro
-  depends_on:
-    gateway:
-      condition: service_started
-  networks:
-    wikipedia_network:
-      external: true
-    
+    volumes:
+      - ../dataset:/app/dataset:ro
+      - ../output:/output
+    networks:
+      - wikipedia_network
 
-client_2:
-  build:
-    context: .
-    dockerfile: client/Dockerfile
-  container_name: client_2
-  environment:
-    - CLIENT_ID=2
-    - SERVER_HOST=gateway
-    - SERVER_PORT=8080
-    - INPUT_FILE=/app/dataset/input_2.csv
-    - OUTPUT_FILE=/output/output_2.csv
-    - PYTHONUNBUFFERED=1
-  volumes:
-    - ./dataset:/app/dataset:ro
-  depends_on:
-    gateway:
-      condition: service_started
-  networks:
-    wikipedia_network:
-      external: true
+networks:
+  wikipedia_network:
+    external: true

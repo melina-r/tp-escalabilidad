@@ -1,0 +1,4 @@
+url,title,lang,timestamp,abstract
+https://en.wikipedia.org/wiki/Foo,Foo,en,2019-05-01,"some abstract text here"
+https://fr.wikipedia.org/wiki/Bar,Bar,fr,2022-01-15,"du texte en francais"
+https://en.wikipedia.org/wiki/Baz,Baz,en,2023-07-20,"more english words"
