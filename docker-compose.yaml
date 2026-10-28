@@ -116,4 +116,5 @@ services:
 
 networks:
   wikipedia_network:
+    name: wikipedia_network
     driver: bridge

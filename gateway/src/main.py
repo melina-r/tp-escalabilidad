@@ -26,7 +26,7 @@ def handle_client_request(client_socket, handler):
                 ext.send_msg(client_socket, ext.MsgType.ACK)
 
             if msg_type == ext.MsgType.END_OF_RECORDS:
-                output_queue.send(handler.serialize_eof_message())
+                output_queue.send(handler.serialize_eof_message(body))
                 ext.send_msg(client_socket, ext.MsgType.ACK)
                 return
     except socket.error:

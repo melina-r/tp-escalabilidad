@@ -36,7 +36,10 @@ class Client:
 
     def disconnect(self):
         if self.server_socket:
-            self.server_socket.shutdown(socket.SHUT_RDWR)
+            try:
+                self.server_socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def send_article_records(self, input_file):
         logging.info("Sending article records")
