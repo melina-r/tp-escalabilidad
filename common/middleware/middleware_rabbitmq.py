@@ -1,4 +1,5 @@
 import pika
+import threading
 
 from .middleware import (
     MessageMiddlewareCloseError,
@@ -13,6 +14,7 @@ class _MessageMiddlewareRabbitMQBase:
     def __init__(self, host):
         self.host = host
         self.queue_name = None
+        self.consumer_thread_id = None
         try:
             self.connection = pika.BlockingConnection(
                 pika.ConnectionParameters(host=host)
@@ -24,9 +26,13 @@ class _MessageMiddlewareRabbitMQBase:
             raise MessageMiddlewareMessageError() from e
 
     def start_consuming(self, on_message_callback):
+        self.consumer_thread_id = threading.get_ident()
+
         def callback(channel, method, properties, body):
             ack = lambda: channel.basic_ack(delivery_tag=method.delivery_tag)
-            nack = lambda: channel.basic_nack(delivery_tag=method.delivery_tag)
+            nack = lambda: channel.basic_nack(
+                delivery_tag=method.delivery_tag, requeue=True
+            )
             on_message_callback(body, ack, nack)
 
         try:
@@ -42,7 +48,22 @@ class _MessageMiddlewareRabbitMQBase:
 
     def stop_consuming(self):
         try:
-            self.channel.stop_consuming()
+            if not self.connection or not self.connection.is_open:
+                return
+            if self.consumer_thread_id == threading.get_ident():
+                self.channel.stop_consuming()
+
+            else:
+                try:
+                    self.connection.add_callback_threadsafe(
+                        self.channel.stop_consuming
+                    )
+
+                except pika.exceptions.ConnectionWrongStateError:
+                    return
+        except OSError:
+            return
+
         except pika.exceptions.AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
@@ -52,6 +73,9 @@ class _MessageMiddlewareRabbitMQBase:
         try:
             if self.connection and self.connection.is_open:
                 self.connection.close()
+
+        except (OSError, pika.exceptions.ConnectionWrongStateError):
+            return
         except pika.exceptions.AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
@@ -95,23 +119,33 @@ class MessageMiddlewareExchangeRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageM
                 exchange=self.exchange_name, exchange_type="topic"
             )
 
-            result = self.channel.queue_declare("", exclusive=True)
-            self.queue_name = result.method.queue
+        except pika.exceptions.AMQPConnectionError:
+            raise MessageMiddlewareDisconnectedError()
+        except Exception as e:
+            raise MessageMiddlewareMessageError() from e
 
+    def start_consuming(self, on_message_callback):
+        try:
+            if self.queue_name is None:
+                result = self.channel.queue_declare("", exclusive=True)
+                self.queue_name = result.method.queue
+            
             for routing_key in self.routing_keys:
                 self.channel.queue_bind(
                     exchange=self.exchange_name,
                     queue=self.queue_name,
                     routing_key=routing_key,
                 )
+            super().start_consuming(on_message_callback)
         except pika.exceptions.AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
-
-    def send(self, message):
+    
+    def send(self, message, routing_key=None):
+        keys = [routing_key] if routing_key is not None else self.routing_keys
         try:
-            for routing_key in self.routing_keys:
+            for routing_key in keys:
                 self.channel.basic_publish(
                     exchange=self.exchange_name, routing_key=routing_key, body=message
                 )

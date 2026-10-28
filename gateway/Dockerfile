@@ -1,6 +1,7 @@
 FROM python:3-alpine
 
 WORKDIR /app
+ENV PYTHONPATH=/app
 
 COPY common ./common
 COPY gateway .

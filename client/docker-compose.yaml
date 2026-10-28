@@ -4,17 +4,21 @@ client_1:
     dockerfile: client/Dockerfile
   container_name: client_1
   environment:
-    - CLIENT_ID=1
-    - SERVER_HOST=gateway
-    - SERVER_PORT=8080
-    - DATASET_PATH=/app/dataset/input_1.csv
+      - CLIENT_ID=1
+      - SERVER_HOST=gateway
+      - SERVER_PORT=8080
+      - INPUT_FILE=/app/dataset/input.csv
+      - OUTPUT_FILE=/output/output.csv
+      - PYTHONUNBUFFERED=1
   volumes:
     - ./dataset:/app/dataset:ro
   depends_on:
     gateway:
       condition: service_started
   networks:
-    - tp_network
+    wikipedia_network:
+      external: true
+    
 
 client_2:
   build:
@@ -25,11 +29,14 @@ client_2:
     - CLIENT_ID=2
     - SERVER_HOST=gateway
     - SERVER_PORT=8080
-    - DATASET_PATH=/app/dataset/input_2.csv
+    - INPUT_FILE=/app/dataset/input_2.csv
+    - OUTPUT_FILE=/output/output_2.csv
+    - PYTHONUNBUFFERED=1
   volumes:
     - ./dataset:/app/dataset:ro
   depends_on:
     gateway:
       condition: service_started
   networks:
-    - tp_network
+    wikipedia_network:
+      external: true

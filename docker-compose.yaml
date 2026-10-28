@@ -20,6 +20,12 @@ services:
     container_name: gateway
     ports:
       - "8080:8080" # Puerto de escucha de clientes TCP
+    environment:                      
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=articles_queue
+      - OUTPUT_QUEUE=results_queue
+      - SERVER_PORT=8080
+      - PYTHONUNBUFFERED=1
     depends_on:
       rabbitmq:
         condition: service_healthy
