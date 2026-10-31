@@ -1,8 +1,8 @@
-import os
-import logging
 import csv
-import socket
+import logging
+import os
 import signal
+import socket
 
 from common.protocol import external_protocol as ext
 
@@ -77,7 +77,7 @@ def main() -> int:
         client.connect(SERVER_HOST, SERVER_PORT)
         client.send_article_records(INPUT_FILE)
         client.recv_results(OUTPUT_FILE)
-    except socket.error:
+    except OSError:
         if not client.closed:
             logging.error("The connection with the server was lost")
             return 1
