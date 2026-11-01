@@ -39,4 +39,4 @@ for name, path in path.items():
 
     bytes_par = post["url"].str.len().mean() + 16
     print(f"buffer (url, count) por art post-2021: {bytes_par:.1f} bytes")
-    print(f"proyección dataset completo (~3M arts >=2021): {bytes_par*3e6/1e6:.0f} MB")
+    print(f"proyección dataset completo (~10M arts >=2021): {bytes_par*10e6/1e6:.0f} MB")
