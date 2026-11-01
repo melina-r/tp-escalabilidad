@@ -6,20 +6,21 @@ import socket
 
 from common.protocol import external_protocol as ext
 
-INPUT_FILE = os.environ.get("INPUT_FILE", "/app/dataset/input.csv")
+INPUT_FILE = os.environ.get("INPUT_FILE", "/app/datasets/wikipedia_articles_small.csv")
 OUTPUT_FILE = os.environ.get("OUTPUT_FILE", "/output/output.csv")
 SERVER_HOST = os.environ.get("SERVER_HOST", "gateway")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
 
 # El orden tiene que coincidir con ARTICLE_FIELD_ORDER del protocolo interno.
 # TODO: ajustar a las columnas reales del dataset.
-ARTICLE_COLS = ["url", "title", "lang", "timestamp", "abstract"]
+# ,abstract,date_created,date_modified,in_language,name,url
 
 
 class Client:
 
     def __init__(self):
         self.closed = False
+        self.server_socket = None
         self._prev_sigterm_handler = signal.signal(signal.SIGTERM, self.handle_sigterm)
 
     def handle_sigterm(self, signum, frame):
@@ -40,17 +41,18 @@ class Client:
                 self.server_socket.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-
+            self.server_socket.close()
+            self.server_socket = None
+            
     def send_article_records(self, input_file):
         logging.info("Sending article records")
         with open(input_file, newline="") as csvfile:
             csv_reader = csv.DictReader(csvfile)
             for row in csv_reader:
-                fields = [row[c] for c in ARTICLE_COLS]
                 ext.send_msg(
                     self.server_socket,
                     ext.MsgType.ARTICLE,
-                    fields,
+                    row,
                 )
                 ext.recv_msg(self.server_socket)
 

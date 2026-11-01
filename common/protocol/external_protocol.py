@@ -1,7 +1,22 @@
 from asyncio import IncompleteReadError
 
-UINT32_SIZE = 4
+# # index,abstract,date_created,date_modified,in_language,name,url
 
+"""
+El cliente envia batches de articulos al servidor:
+
+TOTAL_SIZE | MSG_TYPE | MSG_CONTENT
+
+Cada articulo se envia como:
+
+TOTAL_SIZE | FIELD_TYPE | FIELD_SIZE | FIELD_CONTENT | ...
+
+
+"""
+# ,abstract,date_created,date_modified,in_language,name,url
+ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
+
+UINT32_SIZE = 4
 
 class MsgType:
     ARTICLE = 1
@@ -77,11 +92,21 @@ def recv_msg(socket):
     return (msg_type, msg_handler(socket))
 
 
-def _send_article(socket, fields):
+def _serialize_field(field_type, field_content):
+    field_content_bytes = serialize_string(field_content)
+    field_size_bytes = serialize_uint32(len(field_content_bytes))
+    return serialize_uint32(field_type) + field_size_bytes + field_content_bytes
+
+def _send_article(socket, fields: dict):
+    fields_data = []
+    for field, value in fields.items():
+        if field in ARTICLE_COLS:
+            data = _serialize_field(field, value)
+            fields_data.append(data)
+
     socket.sendall(serialize_uint32(MsgType.ARTICLE))
     socket.sendall(serialize_uint32(len(fields)))
-    for field in fields:
-        _send_string(socket, field)
+    socket.sendall(b"".join(fields_data))
 
 
 def _send_result(socket, rows):
