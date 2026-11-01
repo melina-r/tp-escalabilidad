@@ -1,5 +1,7 @@
 from enum import Enum
 
+from common.article import ArticleFieldType
+
 AMOUNT_SIZE = 4
 LENGTH_SIZE = 2
 TYPE_SIZE = 1
@@ -22,18 +24,19 @@ class FieldType(Enum):
 
 # Orden posicional de los campos de un artículo (compartido por gateway y workers)
 ARTICLE_FIELD_ORDER = [
-    FieldType.Url,
-    FieldType.Title,
-    FieldType.Lang,
-    FieldType.Timestamp,
-    FieldType.Text,
+    ArticleFieldType.URL,
+    ArticleFieldType.NAME,
+    ArticleFieldType.IN_LANGUAGE,
+    ArticleFieldType.DATE_CREATED,
+    ArticleFieldType.DATE_MODIFIED,
+    ArticleFieldType.ABSTRACT,
 ]
 
 
 def serialize_string_field(field_type, value):
     """Serializa un campo de texto como TYPE | LENGTH | bytes."""
     bytes_value = value.encode("utf-8")
-    data = field_type.to_bytes()
+    data = serialize_type(field_type)
     data += len(bytes_value).to_bytes(LENGTH_SIZE, "big")
     data += bytes_value
     return data
@@ -42,11 +45,13 @@ def serialize_string_field(field_type, value):
 def serialize_int_field(field_type, value):
     """Serializa un campo entero como TYPE | LENGTH | 4 bytes."""
     bytes_value = int(value).to_bytes(AMOUNT_SIZE, "big")
-    data = field_type.to_bytes()
+    data = serialize_type(field_type)
     data += len(bytes_value).to_bytes(LENGTH_SIZE, "big")
     data += bytes_value
     return data
 
+def serialize_type(type):
+    return type.to_bytes(TYPE_SIZE, "big")
 
 def serialize_field(field_type, value):
     if isinstance(value, int):
@@ -96,6 +101,7 @@ def serialize_result_message(message):
 def deserialize_field(data):
     """Deserializa un campo TLV según su tag.
     Devuelve (valor, bytes_consumidos)."""
+    
     field_type = FieldType(data[0])
     length = int.from_bytes(data[TYPE_SIZE : TYPE_SIZE + LENGTH_SIZE], "big")
     raw = data[TYPE_SIZE + LENGTH_SIZE : TYPE_SIZE + LENGTH_SIZE + length]
