@@ -7,7 +7,7 @@ import re
 from nltk.corpus import stopwords
 
 from common import middleware
-from common.protocol import internal_protocol as internal
+from common.protocol import partial_results
 
 MOM_HOST = os.environ["MOM_HOST"]
 INPUT_QUEUE = os.environ["INPUT_QUEUE"]
@@ -34,26 +34,25 @@ class WordCleaner:
         self.output_article_counter.send(message)
 
     def process_data_message(self, message, ack, nack):
-        fields = internal.deserialize(message)
-        if len(fields) == 1:
-            self._process_eof(fields)
-        else:
-            uuid, url, title, lang, timestamp, abstract = fields
-            if abstract:
-                words = extract_non_stopwords(abstract)
-                body = [
-                    uuid, 
-                    (internal.FieldType.Lang, lang),
-                    (internal.FieldType.Url, url),
-                    (internal.FieldType.Timestamp, timestamp),
-                    *[(internal.FieldType.Word, word) for word in words],
-                ]
-                self._send(internal.serialize(body))
+        result_type = partial_results.TypeResult.from_bytes(message[:1])
+        if result_type == partial_results.TypeResult.EOF:
+            logging.info("Received EOF")
+            self._send(message)
+        elif result_type == partial_results.TypeResult.ARTICLE:
+            try:
+                article = partial_results.Article.from_bytes(message)
+            except ValueError as e:
+                logging.error(f"Error parsing article: {e}")
+                nack()
+                return
+            if article.abstract:
+                year = int(article.date_modified.split('-')[0])
+                words = extract_non_stopwords(article.abstract)
+                out = partial_results.CleanedWords(
+                    article.in_language, article.url, year, words
+                )
+                self._send(out.to_tlv())
         ack()
-
-    def _process_eof(self, fields):
-        logging.info("Received EOF")
-        self._send(internal.serialize(fields))
 
     def handle_sigterm(self, signum, frame):
         """Captura SIGTERM/SIGINT para un Graceful Quit."""

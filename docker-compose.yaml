@@ -36,6 +36,12 @@ services:
     build:
       context: .
       dockerfile: workers/year_filter/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=articles_queue
+      - OUTPUT_QUEUE=q1_results_queue
+      - NEXT_STEP_QUEUE=cleaner_input_queue
+      - PYTHONUNBUFFERED=1
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -56,6 +62,12 @@ services:
     build:
       context: .
       dockerfile: workers/word_cleaner/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=cleaner_input_queue
+      - OUTPUT_WORDS_QUEUE=words_queue
+      - OUTPUT_ARTICLES_QUEUE=article_words_queue
+      - PYTHONUNBUFFERED=1
     depends_on:
       rabbitmq:
         condition: service_healthy
