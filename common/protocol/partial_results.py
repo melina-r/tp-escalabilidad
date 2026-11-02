@@ -1,3 +1,4 @@
+from abc import abstractmethod, ABC
 from enum import Enum
 
 
@@ -34,6 +35,7 @@ class FieldType(Enum):
 
 
 class TypeResult(Enum):
+    EOF = 0
     BEFORE_2020_EN = 1
     SHARED_WORD = 2
     TOP_20 = 3
@@ -41,6 +43,7 @@ class TypeResult(Enum):
     CLEANED_WORDS = 5
     WORD_COUNT = 6
     ARTICLE_WORD_COUNT = 7
+    ARTICLE = 8
 
     def to_bytes(self):
         return self.value.to_bytes(TYPE_SIZE, "big")
@@ -128,8 +131,56 @@ def _deserialize_result(data, expected_type):
         raise ValueError("Result size does not match message size")
     return _deserialize_fields(content)
 
+class Article:
+    def __init__(self, url, date_created, date_modified, in_language, name, abstract):
+        self.url = url
+        self.date_created = date_created
+        self.date_modified = date_modified
+        self.in_language = in_language
+        self.name = name
+        self.abstract = abstract
 
-class Before2020En:
+    def to_tlv(self):
+        fields = [
+            (FieldType.URL, self.url),
+            (FieldType.DATE_CREATED, self.date_created),
+            (FieldType.DATE_MODIFIED, self.date_modified),
+            (FieldType.IN_LANGUAGE, self.in_language),
+            (FieldType.NAME, self.name),
+            (FieldType.ABSTRACT, self.abstract),
+        ]
+        return _serialize_result(TypeResult.ARTICLE, fields)
+
+    @staticmethod
+    def from_bytes(data):
+        values = dict(_deserialize_result(data, TypeResult.ARTICLE))
+        try:
+            return Article(
+                values[FieldType.URL],
+                values[FieldType.DATE_CREATED],
+                values[FieldType.DATE_MODIFIED],
+                values[FieldType.IN_LANGUAGE],
+                values[FieldType.NAME],
+                values[FieldType.ABSTRACT],
+            )
+        except KeyError as error:
+            raise ValueError("Missing required fields for Article") from error
+
+
+
+class PartialResult(ABC):
+    def __init__(self, client):
+        self.client = client
+
+    @abstractmethod
+    def to_tlv(self):
+        raise NotImplementedError("Subclasses must implement to_tlv()")
+
+    @abstractmethod
+    def from_bytes(data):
+        raise NotImplementedError("Subclasses must implement from_bytes()")
+
+class Before2020En(PartialResult):
     def __init__(self, url, date_modified):
         self.url = url
         self.date_modified = date_modified
@@ -149,7 +200,8 @@ class Before2020En:
             raise ValueError("Missing required fields for Before2020En") from error
 
 
-class SharedWord:
+
+class SharedWord(PartialResult):
     def __init__(self, word):
         self.word = word
 
@@ -164,7 +216,8 @@ class SharedWord:
         return SharedWord(values[FieldType.WORD])
 
 
-class Top20:
+
+class Top20(PartialResult):
     def __init__(self, word, count):
         self.word = word
         self.count = count
@@ -191,7 +244,8 @@ class Top20:
         return Top20(self.word, self.count + other.count)
 
 
-class LongArticle:
+
+class LongArticle(PartialResult):
     def __init__(self, url, word_count):
         self.url = url
         self.word_count = word_count
@@ -211,7 +265,8 @@ class LongArticle:
             raise ValueError("Missing required fields for LongArticle") from error
 
 
-class CleanedWords:
+
+class CleanedWords(PartialResult):
     def __init__(self, in_language, url, year, words):
         self.in_language = in_language
         self.url = url
@@ -243,7 +298,8 @@ class CleanedWords:
             raise ValueError("Missing required fields for CleanedWords") from error
 
 
-class WordCount:
+
+class WordCount(PartialResult):
     def __init__(self, word, count, lang=None):
         self.word = word
         self.count = count
@@ -283,7 +339,7 @@ class WordCount:
         }
         return WordCount(self.word, self.count + other.count, new_lang)
 
-class ArticleWordCount:
+class ArticleWordCount(PartialResult):
     def __init__(self, url, word_count, year):
         self.url = url
         self.word_count = word_count
