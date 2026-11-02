@@ -3,7 +3,7 @@ import os
 import signal
 
 from common.middleware.middleware_rabbitmq import MessageMiddlewareQueueRabbitMQ
-from common.protocol.partial_results import Article, Before2020En
+from common.protocol.partial_results import Article, Before2020En, EofResult, from_bytes
 
 MOM_HOST = os.environ.get("MOM_HOST", "localhost")
 INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "year_filter_input")
@@ -29,17 +29,35 @@ class YearFilter:
         self.shutdown = False
 
     def process_data_message(self, message, ack, nack):
-        # en input queue solo deberian recibirse Articles o EOF
-        # TODO: validar si es EOF y hacer lo que corresponda
         try:
-            article = Article.from_bytes(message)
+            input_result = from_bytes(message)
         except ValueError as error:
             logging.error(f"Error al deserializar el mensaje: {error}")
             nack()
             return
-        
-        # TODO: manejar error en el parseo de la fecha
-        year = int(article.date_modified.split("-")[0])
+
+        if isinstance(input_result, EofResult):
+            self.output_queue.send(input_result.to_tlv())
+            self.next_step_queue.send(input_result.to_tlv())
+            ack()
+            return
+
+        if not isinstance(input_result, Article):
+            logging.error(
+                "Unexpected result type in year filter: %s",
+                type(input_result).__name__,
+            )
+            nack()
+            return
+
+        article = input_result
+        try:
+            year = int(article.date_created.split("-", 1)[0])
+        except (AttributeError, ValueError):
+            logging.error("Invalid date_created in article: %r", article.date_created)
+            nack()
+            return
+
         if year <= 2020 and article.in_language == "en":
             self.output_queue.send(
                 Before2020En(

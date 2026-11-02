@@ -9,6 +9,12 @@ Body -> [(size | field)] en un orden preestablecido
 EOF  -> ""
 ACK  -> 1
 
+El CSV de entrada debe tener las columnas en este orden:
+`,abstract,date_created,date_modified,in_language,name,url`.
+La primera columna es un índice vacío y no se envía al gateway. El cliente
+envía las otras seis columnas en ese mismo orden dentro de cada mensaje
+`ARTICLE`.
+
 Y recibe results con el formato listo para escribir en un archivo csv:
 el primer resultado de cada tipo podria ser el encabezado del archivo csv que indica en qué orden se envian los resultados?
 

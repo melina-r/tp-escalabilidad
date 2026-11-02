@@ -4,14 +4,16 @@ import os
 import signal
 import socket
 
+from message_handler import MessageHandler
+
 from common.middleware import MessageMiddlewareQueueRabbitMQ
 from common.protocol import external_protocol as ext
-from message_handler import MessageHandler
+from common.protocol.partial_results import Before2020En, EofResult
 
 SERVER_HOST = os.environ.get("SERVER_HOST", "0.0.0.0")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
 MOM_HOST = os.environ["MOM_HOST"]
-INPUT_QUEUE = os.environ["INPUT_QUEUE"]   # artículos hacia el pipeline
+INPUT_QUEUE = os.environ["INPUT_QUEUE"]  # artículos hacia el pipeline
 OUTPUT_QUEUE = os.environ["OUTPUT_QUEUE"]  # resultados desde el pipeline
 
 
@@ -24,11 +26,14 @@ def handle_client_request(client_socket, handler):
             if msg_type == ext.MsgType.ARTICLE:
                 output_queue.send(handler.serialize_article(body))
                 ext.send_msg(client_socket, ext.MsgType.ACK)
+                continue
 
             if msg_type == ext.MsgType.END_OF_RECORDS:
-                output_queue.send(handler.serialize_eof_message(body))
+                output_queue.send(handler.serialize_eof())
                 ext.send_msg(client_socket, ext.MsgType.ACK)
                 return
+
+            raise ValueError(f"Unexpected client message type: {msg_type}")
     except socket.error:
         logging.error("The connection with the client was lost")
     except Exception as e:
@@ -44,12 +49,23 @@ def handle_client_response(client_list):
         client_index = 0
         try:
             for [handler, client_socket] in client_list:
-                fields = handler.deserialize_result_message(message)
-                if fields is None:
+                result = handler.deserialize_result_message(message)
+                if result is None:
                     client_index += 1
                     continue
-                # TODO: mapear `fields` -> (query_id, rows) según el formato
-                # interno de resultados que defina el pipeline.
+
+                if isinstance(result, Before2020En):
+                    ext.send_msg(
+                        client_socket,
+                        ext.MsgType.RESULT,
+                        [result.url, result.date_modified],
+                    )
+                elif isinstance(result, EofResult):
+                    ext.send_msg(client_socket, ext.MsgType.END_OF_RECORDS)
+                else:
+                    raise ValueError(
+                        f"Unsupported result type: {type(result).__name__}"
+                    )
                 ack()
                 return
             ack()

@@ -1,12 +1,12 @@
 from abc import ABC, abstractmethod
 
-from common.protocol.external_protocol import deserialize_string
-from common.protocol.internal_protocol2 import (
+from common.protocol.internal_protocol import (
     LENGTH_SIZE,
     TYPE_SIZE,
     FieldType,
     TypeResult,
     deserialize_result,
+    deserialize_string,
     serialize_result,
 )
 
@@ -33,11 +33,15 @@ class PartialResult(ABC):
         if field_type != FieldType.CLIENT_ID:
             raise ValueError("First field is not CLIENT_ID")
 
-        length = int.from_bytes(data[offset + TYPE_SIZE : offset + TYPE_SIZE + LENGTH_SIZE], "big")
+        length = int.from_bytes(
+            data[offset + TYPE_SIZE : offset + TYPE_SIZE + LENGTH_SIZE], "big"
+        )
         if len(data) < offset + TYPE_SIZE + LENGTH_SIZE + length:
             raise ValueError("Data is too short to extract client ID value")
 
-        client_id_bytes = data[offset + TYPE_SIZE + LENGTH_SIZE : offset + TYPE_SIZE + LENGTH_SIZE + length]
+        client_id_bytes = data[
+            offset + TYPE_SIZE + LENGTH_SIZE : offset + TYPE_SIZE + LENGTH_SIZE + length
+        ]
         return deserialize_string(client_id_bytes)
 
 
@@ -46,7 +50,10 @@ class EofResult(PartialResult):
         super().__init__(client)
 
     def to_tlv(self):
-        return serialize_result(TypeResult.EOF, [])
+        return serialize_result(
+            TypeResult.EOF,
+            [(FieldType.CLIENT_ID, self.client)],
+        )
 
     @staticmethod
     def from_bytes(data, client=None):
@@ -319,6 +326,8 @@ class ArticleWordCount(PartialResult):
 
 
 RESULT_DESERIALIZERS = {
+    TypeResult.EOF: EofResult.from_bytes,
+    TypeResult.ARTICLE: Article.from_bytes,
     TypeResult.BEFORE_2020_EN: Before2020En.from_bytes,
     TypeResult.SHARED_WORD: SharedWord.from_bytes,
     TypeResult.TOP_20: Top20.from_bytes,

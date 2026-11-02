@@ -1,154 +1,135 @@
 from enum import Enum
 
-AMOUNT_SIZE = 4
-LENGTH_SIZE = 2
 TYPE_SIZE = 1
+LENGTH_SIZE = 4
+INTEGER_SIZE = 4
 
 
 class FieldType(Enum):
-    EndOfMessage = 0
-    Uuid = 1
-    Url = 2
-    Title = 3
-    Lang = 4
-    Timestamp = 5
-    Text = 6
-    Word = 7
-    Count = 8
+    CLIENT_ID = 0
+    ABSTRACT = 1
+    DATE_CREATED = 2
+    DATE_MODIFIED = 3
+    IN_LANGUAGE = 4
+    NAME = 5
+    URL = 6
+    YEAR = 7
+    WORD = 8
+    COUNT = 9
+    EN_COUNT = 10
+    FR_COUNT = 11
+    WORD_COUNT = 12
 
     def to_bytes(self):
         return self.value.to_bytes(TYPE_SIZE, "big")
 
-
-# Orden posicional de los campos de un artículo (compartido por gateway y workers)
-# ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
-ARTICLE_FIELD_ORDER = [
-    FieldType.Url,
-    FieldType.Title,
-    FieldType.Lang,
-    FieldType.Timestamp,
-    FieldType.Text,
-]
+    @staticmethod
+    def from_bytes(data):
+        if len(data) != TYPE_SIZE:
+            raise ValueError("Invalid field type size")
+        try:
+            return FieldType(int.from_bytes(data, "big"))
+        except ValueError as error:
+            raise ValueError(f"Unknown field type: {data[0]}") from error
 
 
-def serialize_string_field(field_type, value):
-    """Serializa un campo de texto como TYPE | LENGTH | bytes."""
-    bytes_value = value.encode("utf-8")
-    data = field_type.to_bytes()
-    data += len(bytes_value).to_bytes(LENGTH_SIZE, "big")
-    data += bytes_value
-    return data
+class TypeResult(Enum):
+    EOF = 0
+    BEFORE_2020_EN = 1
+    SHARED_WORD = 2
+    TOP_20 = 3
+    LONG_ARTICLE = 4
+    CLEANED_WORDS = 5
+    WORD_COUNT = 6
+    ARTICLE_WORD_COUNT = 7
+    ARTICLE = 8
+
+    def to_bytes(self):
+        return self.value.to_bytes(TYPE_SIZE, "big")
+
+    @staticmethod
+    def from_bytes(data):
+        if len(data) != TYPE_SIZE:
+            raise ValueError("Invalid result type size")
+        try:
+            return TypeResult(int.from_bytes(data, "big"))
+        except ValueError as error:
+            raise ValueError(f"Unknown result type: {data[0]}") from error
 
 
-def serialize_int_field(field_type, value):
-    """Serializa un campo entero como TYPE | LENGTH | 4 bytes."""
-    bytes_value = int(value).to_bytes(AMOUNT_SIZE, "big")
-    data = field_type.to_bytes()
-    data += len(bytes_value).to_bytes(LENGTH_SIZE, "big")
-    data += bytes_value
-    return data
+def _serialize_value(value):
+    if isinstance(value, int):
+        return value.to_bytes(INTEGER_SIZE, "big", signed=False)
+    if isinstance(value, str):
+        return value.encode("utf-8")
+    raise TypeError(f"Unsupported field value type: {type(value).__name__}")
+
+
+def deserialize_string(b):
+    return b.decode("utf-8")
 
 
 def serialize_field(field_type, value):
-    if isinstance(value, int):
-        return serialize_int_field(field_type, value)
-    return serialize_string_field(field_type, value)
+    data = _serialize_value(value)
+    return field_type.to_bytes() + len(data).to_bytes(LENGTH_SIZE, "big") + data
 
 
-def serialize_uuid(uuid):
-    return serialize_string_field(FieldType.Uuid, uuid)
+def deserialize_fields(data):
+    fields = []
+    offset = 0
+    integer_fields = {
+        FieldType.YEAR,
+        FieldType.COUNT,
+        FieldType.EN_COUNT,
+        FieldType.FR_COUNT,
+        FieldType.WORD_COUNT,
+    }
 
-
-def serialize_eof_message(message):
-    """Serializa un EOF: total_length + uuid + marcador EndOfMessage."""
-    uuid_data = serialize_uuid(message[0])
-    eof_data = FieldType.EndOfMessage.to_bytes() + (0).to_bytes(LENGTH_SIZE, "big")
-    total_length = len(uuid_data) + len(eof_data)
-    data = total_length.to_bytes(LENGTH_SIZE, "big")
-    data += uuid_data + eof_data
-    return data
-
-
-def serialize(message):
-    """Serializa un mensaje: [uuid] para EOF, o
-    [uuid, (FieldType, valor), (FieldType, valor), ...] para data."""
-    if len(message) == 1:
-        return serialize_eof_message(message)
-
-    uuid_data = serialize_uuid(message[0])
-    body = b""
-    for field_type, value in message[1:]:
-        body += serialize_field(field_type, value)
-    data = uuid_data + body
-    return len(data).to_bytes(LENGTH_SIZE, "big") + data
-
-
-def serialize_result_message(message):
-    """Serializa [uuid, [(str, int), ...]] — pares (palabra/valor, cantidad).
-    Equivalente al serialize_top_message del TP coordinación."""
-    uuid, pairs = message
-    data = serialize_uuid(uuid)
-    for name, count in pairs:
-        data += serialize_string_field(FieldType.Word, name)
-        data += serialize_int_field(FieldType.Count, count)
-    return len(data).to_bytes(LENGTH_SIZE, "big") + data
-
-
-def deserialize_field(data):
-    """Deserializa un campo TLV según su tag.
-    Devuelve (valor, bytes_consumidos)."""
-    field_type = FieldType(data[0])
-    length = int.from_bytes(data[TYPE_SIZE : TYPE_SIZE + LENGTH_SIZE], "big")
-    raw = data[TYPE_SIZE + LENGTH_SIZE : TYPE_SIZE + LENGTH_SIZE + length]
-    if field_type == FieldType.EndOfMessage:
-        value = None
-    elif field_type in (FieldType.Count,):
-        value = int.from_bytes(raw, "big")
-    elif field_type == FieldType.Timestamp:
-        value = int.from_bytes(raw, "big") if len(raw) == AMOUNT_SIZE else raw.decode("utf-8")
-    else:
-        value = raw.decode("utf-8")
-    return value, TYPE_SIZE + LENGTH_SIZE + length
-
-
-def deserialize(message):
-    """Devuelve una lista de valores posicionales.
-    [uuid] indica EOF — igual que en el TP coordinación."""
-    total_length = int.from_bytes(message[:LENGTH_SIZE], "big")
-    data = message[LENGTH_SIZE : LENGTH_SIZE + total_length]
-
-    uuid, offset = deserialize_uuid(data)
-
-    if offset >= len(data):
-        return [uuid]
-
-    fields = [uuid]
     while offset < len(data):
-        value, consumed = deserialize_field(data[offset:])
-        offset += consumed
-        if value is None:  # EndOfMessage
-            break
-        fields.append(value)
+        header_size = TYPE_SIZE + LENGTH_SIZE
+        if len(data) - offset < header_size:
+            raise ValueError("Incomplete field header")
+
+        field_type = FieldType.from_bytes(data[offset : offset + TYPE_SIZE])
+        offset += TYPE_SIZE
+        field_size = int.from_bytes(data[offset : offset + LENGTH_SIZE], "big")
+        offset += LENGTH_SIZE
+
+        end = offset + field_size
+        if end > len(data):
+            raise ValueError("Field size exceeds message size")
+
+        raw = data[offset:end]
+        offset = end
+        if field_type in integer_fields:
+            if len(raw) != INTEGER_SIZE:
+                raise ValueError(f"Invalid integer size for {field_type.name}")
+            value = int.from_bytes(raw, "big", signed=False)
+        else:
+            value = raw.decode("utf-8")
+        fields.append((field_type, value))
+
     return fields
 
 
-def deserialize_uuid(data):
-    """Deserializa el primer campo esperando que sea un Uuid.
-    Devuelve (uuid, bytes_consumidos)."""
-    type_value = data[0]
-    if type_value != FieldType.Uuid.value:
-        raise ValueError(f"Expected Uuid type, got {type_value}")
-    length = int.from_bytes(data[TYPE_SIZE : TYPE_SIZE + LENGTH_SIZE], "big")
-    uuid = data[
-        TYPE_SIZE + LENGTH_SIZE : TYPE_SIZE + LENGTH_SIZE + length
-    ].decode("utf-8")
-    return uuid, TYPE_SIZE + LENGTH_SIZE + length
+def serialize_result(result_type, fields):
+    content = b"".join(
+        serialize_field(field_type, value) for field_type, value in fields
+    )
+    return result_type.to_bytes() + len(content).to_bytes(LENGTH_SIZE, "big") + content
 
 
-def deserialize_result_message(message):
-    """Devuelve (uuid, [(str, int), ...]) — pares palabra/cantidad."""
-    fields = deserialize(message)
-    uuid = fields[0]
-    values = fields[1:]
-    pairs = [(values[i], values[i + 1]) for i in range(0, len(values), 2)]
-    return uuid, pairs
+def deserialize_result(data, expected_type):
+    header_size = TYPE_SIZE + LENGTH_SIZE
+    if len(data) < header_size:
+        raise ValueError("Result message is too short")
+
+    result_type = TypeResult.from_bytes(data[:TYPE_SIZE])
+    if result_type != expected_type:
+        raise ValueError(f"Expected {expected_type.name}, got {result_type.name}")
+
+    content_size = int.from_bytes(data[TYPE_SIZE:header_size], "big")
+    content = data[header_size:]
+    if len(content) != content_size:
+        raise ValueError("Result size does not match message size")
+    return deserialize_fields(content)

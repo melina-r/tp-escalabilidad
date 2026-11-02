@@ -46,16 +46,25 @@ class Client:
         with open(input_file, newline="") as csvfile:
             csv_reader = csv.DictReader(csvfile)
             for row in csv_reader:
+                missing_columns = [column for column in ARTICLE_COLS if column not in row]
+                if missing_columns:
+                    raise ValueError(
+                        f"Input CSV is missing columns: {', '.join(missing_columns)}"
+                    )
                 fields = [row[c] for c in ARTICLE_COLS]
                 ext.send_msg(
                     self.server_socket,
                     ext.MsgType.ARTICLE,
                     fields,
                 )
-                ext.recv_msg(self.server_socket)
+                msg_type, _ = ext.recv_msg(self.server_socket)
+                if msg_type != ext.MsgType.ACK:
+                    raise TypeError("Expected an ACK message")
 
         ext.send_msg(self.server_socket, ext.MsgType.END_OF_RECORDS)
-        ext.recv_msg(self.server_socket)
+        msg_type, _ = ext.recv_msg(self.server_socket)
+        if msg_type != ext.MsgType.ACK:
+            raise TypeError("Expected an ACK message")
 
     def recv_results(self, output_file):
         logging.info("Receiving results")
@@ -63,10 +72,11 @@ class Client:
             csv_writer = csv.writer(csvfile, delimiter=",", quotechar='"')
             while True:
                 msg_type, rows = ext.recv_msg(self.server_socket)
+                if msg_type == ext.MsgType.END_OF_RECORDS:
+                    return
                 if msg_type != ext.MsgType.RESULT:
                     raise TypeError("Expected a RESULT message")
-                for row in rows:
-                    csv_writer.writerow([row])
+                csv_writer.writerow(rows)
 
 
 def main() -> int:

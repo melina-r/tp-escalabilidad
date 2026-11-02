@@ -1,19 +1,9 @@
 from uuid import uuid4
 
-from common.protocol import internal_protocol
 from common.protocol import partial_results
-from common.protocol.internal_protocol2 import FieldType, TypeResult
-from common.protocol.partial_results import Article, EofResult, PartialResult
+from common.protocol.partial_results import Article, EofResult
 
-# ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
-ARTICLE_FIELD_ORDER = [
-    FieldType.ABSTRACT,
-    FieldType.DATE_CREATED,
-    FieldType.DATE_MODIFIED,
-    FieldType.IN_LANGUAGE,
-    FieldType.NAME,
-    FieldType.URL,
-]
+ARTICLE_FIELD_COUNT = 6
 
 
 class MessageHandler:
@@ -21,8 +11,12 @@ class MessageHandler:
         self.id = str(uuid4())
 
     def serialize_article(self, fields: list[str]) -> bytes:
-        # Orden: url, date_created, date_modified, in_language, name, abstract
-        url, date_created, date_modified, in_language, name, abstract = fields
+        if len(fields) != ARTICLE_FIELD_COUNT:
+            raise ValueError(
+                f"Expected {ARTICLE_FIELD_COUNT} article fields, got {len(fields)}"
+            )
+
+        abstract, date_created, date_modified, in_language, name, url = fields
         article = Article(
             client=self.id,
             url=url,
@@ -30,12 +24,18 @@ class MessageHandler:
             date_modified=date_modified,
             in_language=in_language,
             name=name,
-            abstract=abstract
+            abstract=abstract,
         )
         return article.to_tlv()
 
     def serialize_eof(self) -> bytes:
         return EofResult(client=self.id).to_tlv()
+
+    def deserialize_result_message(self, data: bytes):
+        result = partial_results.from_bytes(data)
+        if result.client != self.id:
+            return None
+        return result
 
     def matches_client_id(self, data: bytes) -> bool:
         try:
@@ -43,4 +43,3 @@ class MessageHandler:
             return client_id == self.id
         except ValueError as e:
             raise ValueError(f"Failed to extract client ID from data: {e}") from e
-
