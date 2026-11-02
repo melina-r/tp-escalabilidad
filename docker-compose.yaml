@@ -39,7 +39,7 @@ services:
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=articles_queue
-      - OUTPUT_QUEUE=q1_results_queue
+      - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
     depends_on:

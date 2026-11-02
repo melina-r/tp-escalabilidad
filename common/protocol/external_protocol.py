@@ -1,6 +1,7 @@
 from asyncio import IncompleteReadError
 
 UINT32_SIZE = 4
+QUERY_ID_SIZE = 1
 
 
 class MsgType:
@@ -15,6 +16,18 @@ def serialize_uint32(u):
 
 
 def deserialize_uint32(b):
+    return int.from_bytes(b, byteorder="big", signed=False)
+
+
+def serialize_query_id(query_id):
+    if not 0 <= query_id < 2 ** (QUERY_ID_SIZE * 8):
+        raise ValueError(f"Query ID must fit in {QUERY_ID_SIZE} byte")
+    return query_id.to_bytes(QUERY_ID_SIZE, "big")
+
+
+def deserialize_query_id(b):
+    if len(b) != QUERY_ID_SIZE:
+        raise ValueError("Invalid query ID size")
     return int.from_bytes(b, byteorder="big", signed=False)
 
 
@@ -55,8 +68,10 @@ def _recv_article(socket):
 
 
 def _recv_result(socket):
-    result_size = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
-    return [_recv_string(socket) for _ in range(result_size)]
+    query_id = deserialize_query_id(_recv_sized(socket, QUERY_ID_SIZE))
+    field_count = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
+    fields = [_recv_string(socket) for _ in range(field_count)]
+    return query_id, fields
 
 
 def _recv_empty(socket):
@@ -84,11 +99,12 @@ def _send_article(socket, fields):
         _send_string(socket, field)
 
 
-def _send_result(socket, rows):
+def _send_result(socket, query_id, fields):
     socket.sendall(serialize_uint32(MsgType.RESULT))
-    socket.sendall(serialize_uint32(len(rows)))
-    for row in rows:
-        _send_string(socket, row)
+    socket.sendall(serialize_query_id(query_id))
+    socket.sendall(serialize_uint32(len(fields)))
+    for field in fields:
+        _send_string(socket, field)
 
 
 def _send_ack(socket):

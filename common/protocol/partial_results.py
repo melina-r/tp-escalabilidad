@@ -218,7 +218,8 @@ class LongArticle(PartialResult):
 
 
 class CleanedWords(PartialResult):
-    def __init__(self, in_language, url, year, words):
+    def __init__(self, client, in_language, url, year, words):
+        super().__init__(client)
         self.in_language = in_language
         self.url = url
         self.year = year
@@ -226,6 +227,7 @@ class CleanedWords(PartialResult):
 
     def to_tlv(self):
         fields = [
+            (FieldType.CLIENT_ID, self.client),
             (FieldType.IN_LANGUAGE, self.in_language),
             (FieldType.URL, self.url),
             (FieldType.YEAR, self.year),
@@ -240,6 +242,7 @@ class CleanedWords(PartialResult):
         words = [value for field_type, value in fields if field_type == FieldType.WORD]
         try:
             return CleanedWords(
+                values[FieldType.CLIENT_ID],
                 values[FieldType.IN_LANGUAGE],
                 values[FieldType.URL],
                 values[FieldType.YEAR],
@@ -284,13 +287,15 @@ class WordCount(PartialResult):
     def __add__(self, other):
         if not isinstance(other, WordCount):
             return NotImplemented
+        if self.client != other.client:
+            raise ValueError("Cannot add WordCount objects with different clients")
         if self.word != other.word:
             raise ValueError("Cannot add WordCount objects with different words")
         new_lang = {
             "en": self.lang.get("en", 0) + other.lang.get("en", 0),
             "fr": self.lang.get("fr", 0) + other.lang.get("fr", 0),
         }
-        return WordCount(self.word, self.count + other.count, new_lang)
+        return WordCount(self.client, self.word, self.count + other.count, new_lang)
 
 
 class ArticleWordCount(PartialResult):

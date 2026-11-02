@@ -52,9 +52,9 @@ class YearFilter:
 
         article = input_result
         try:
-            year = int(article.date_created.split("-", 1)[0])
+            year = int(article.date_modified.split("-", 1)[0])
         except (AttributeError, ValueError):
-            logging.error("Invalid date_created in article: %r", article.date_created)
+            logging.error("Invalid date_modified in article: %r", article.date_modified)
             nack()
             return
 

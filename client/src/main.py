@@ -3,17 +3,23 @@ import logging
 import csv
 import socket
 import signal
+from contextlib import ExitStack
 
 from common.protocol import external_protocol as ext
 
 INPUT_FILE = os.environ.get("INPUT_FILE", "/app/dataset/input.csv")
-OUTPUT_FILE = os.environ.get("OUTPUT_FILE", "/output/output.csv")
 SERVER_HOST = os.environ.get("SERVER_HOST", "gateway")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
 
 # El orden tiene que coincidir con ARTICLE_FIELD_ORDER del protocolo interno.
 # TODO: ajustar a las columnas reales del dataset.
 ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
+OUTPUTS = {
+    1: ("/output/urls_before_2020_en.csv", ["url", "date_modified"]),
+    3: ("/output/shared_words.csv", ["word"]),
+    4: ("/output/top_words.csv", ["word", "count"]),
+    5: ("/output/long_articles.csv", ["url", "word_count"]),
+}
 
 
 class Client:
@@ -66,17 +72,26 @@ class Client:
         if msg_type != ext.MsgType.ACK:
             raise TypeError("Expected an ACK message")
 
-    def recv_results(self, output_file):
+    def recv_results(self):
         logging.info("Receiving results")
-        with open(output_file, "w") as csvfile:
-            csv_writer = csv.writer(csvfile, delimiter=",", quotechar='"')
+        with ExitStack() as stack:
+            writers = {}
+            for query_id, (path, header) in OUTPUTS.items():
+                csvfile = stack.enter_context(open(path, "w", newline=""))
+                writer = csv.writer(csvfile, delimiter=",", quotechar='"')
+                writer.writerow(header)
+                writers[query_id] = writer
+
             while True:
-                msg_type, rows = ext.recv_msg(self.server_socket)
+                msg_type, body = ext.recv_msg(self.server_socket)
                 if msg_type == ext.MsgType.END_OF_RECORDS:
                     return
                 if msg_type != ext.MsgType.RESULT:
                     raise TypeError("Expected a RESULT message")
-                csv_writer.writerow(rows)
+                query_id, fields = body
+                if query_id not in writers:
+                    raise ValueError(f"Unknown query ID: {query_id}")
+                writers[query_id].writerow(fields)
 
 
 def main() -> int:
@@ -86,7 +101,7 @@ def main() -> int:
     try:
         client.connect(SERVER_HOST, SERVER_PORT)
         client.send_article_records(INPUT_FILE)
-        client.recv_results(OUTPUT_FILE)
+        client.recv_results()
     except socket.error:
         if not client.closed:
             logging.error("The connection with the server was lost")
