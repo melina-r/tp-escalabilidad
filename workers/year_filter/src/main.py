@@ -10,17 +10,6 @@ INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "year_filter_input")
 OUTPUT_QUEUE = os.environ.get("OUTPUT_QUEUE", "year_filter_output")
 NEXT_STEP_QUEUE = os.environ.get("NEXT_STEP_QUEUE", "next_step_queue")
 
-running = True
-
-
-def handle_sigterm(signum, frame):
-    """Captura SIGTERM/SIGINT para un Graceful Quit."""
-    global running
-
-    logging.info("[YEAR_FILTER] Señal {signum} recibida. Deteniendo servicios...")
-    running = False
-
-
 class YearFilter:
     def __init__(self):
         self.input_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
@@ -81,7 +70,7 @@ class YearFilter:
 
     def handle_sigterm(self, signum, frame):
         logging.info("Received SIGTERM signal")
-        self.input_queue.stop_consuming()
+        self.stop()
 
 
 def main():
