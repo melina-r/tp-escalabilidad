@@ -49,7 +49,7 @@ class WordCleaner:
                 year = int(article.date_modified.split('-')[0])
                 words = extract_non_stopwords(article.abstract)
                 out = partial_results.CleanedWords(
-                    article.in_language, article.url, year, words
+                    article.client, article.in_language, article.url, year, words
                 )
                 self._send(out.to_tlv())
         ack()
@@ -59,7 +59,7 @@ class WordCleaner:
         logging.info(f"[WORD_CLEANER] Señal {signum} recibida. Deteniendo servicios...")
 
         self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
-    
+
     def start(self):
         self.input_queue.start_consuming(self.process_data_message)
         self.input_queue.close()
