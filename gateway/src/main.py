@@ -22,7 +22,7 @@ def handle_client_request(client_socket, handler):
             msg_type, body = ext.recv_msg(client_socket)
 
             if msg_type == ext.MsgType.ARTICLE:
-                output_queue.send(handler.serialize_data_message(body))
+                output_queue.send(handler.serialize_article(body))
                 ext.send_msg(client_socket, ext.MsgType.ACK)
 
             if msg_type == ext.MsgType.END_OF_RECORDS:

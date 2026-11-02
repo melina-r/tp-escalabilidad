@@ -13,7 +13,7 @@ SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
 
 # El orden tiene que coincidir con ARTICLE_FIELD_ORDER del protocolo interno.
 # TODO: ajustar a las columnas reales del dataset.
-ARTICLE_COLS = ["url", "title", "lang", "timestamp", "abstract"]
+ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
 
 
 class Client:

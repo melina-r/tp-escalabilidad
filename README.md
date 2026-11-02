@@ -1,6 +1,25 @@
 # tp-escalabilidad
 Trabajo práctico de escalabilidad para la materia Sistemas Distribuidos I - Grupo 19
 
+El cliente envia mensajes del estilo:
+
+MSG_TYPE | TOTAL_SIZE | BODY
+- MSG_TYPE = ARTICLE
+Body -> [(size | field)] en un orden preestablecido
+EOF  -> ""
+ACK  -> 1
+
+Y recibe results con el formato listo para escribir en un archivo csv:
+el primer resultado de cada tipo podria ser el encabezado del archivo csv que indica en qué orden se envian los resultados?
+
+(PENDIENTE: batches?)
+
+El gateway lee primero el MSG_TYPE, después el total_size y ahí todo el resto que sería el articulo.
+El message handler parsea el articulo y agrega el client_uuid
+
+
+
+
 Consulta 1 - Url y fecha de modificación para artículos escritos en inglés hasta 2020 inclusive. -> "before_2020_article"
 [( url , fecha_mod)]
 
@@ -100,7 +119,7 @@ WordCount:
     cant: int
     lang: dict{"en": 0, "fr": 0}
 
-TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD(word) | TYPE_SIZE(len(word)) | word 
+TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD(word) | TYPE_SIZE(len(word)) | word
 | TYPE_FIELD (count) | TYPE_SIZE (4) | cant | TYPE_FIELD (en_cant) | FIELD_SIZE (4) | en_cant | TYPE_FIELD(fr_cant) | FIELD_SIZE(4) | fr_cant
 
 ArticleWordCount:
@@ -108,6 +127,6 @@ ArticleWordCount:
     word_count: int
     url: string
 
-TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD(year) | FIELD_SIZE(4) | year 
+TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD(year) | FIELD_SIZE(4) | year
 | FIELD_SIZE(4) | word_count | TYPE_FIELD(url) | FIELD_SIZE(len(url)) | url
 

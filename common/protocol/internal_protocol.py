@@ -21,6 +21,7 @@ class FieldType(Enum):
 
 
 # Orden posicional de los campos de un artículo (compartido por gateway y workers)
+# ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
 ARTICLE_FIELD_ORDER = [
     FieldType.Url,
     FieldType.Title,
