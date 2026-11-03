@@ -1,10 +1,15 @@
 # tests/test_word_cleaner.py
+import os
 import pytest
+
+os.environ.setdefault("MOM_HOST", "fake")
+os.environ.setdefault("INPUT_QUEUE", "cleaner_input_queue")
+os.environ.setdefault("OUTPUT_WORDS_QUEUE", "words_queue")
+os.environ.setdefault("OUTPUT_ARTICLES_QUEUE", "article_words_queue")
 
 from common.protocol.partial_results import Article, CleanedWords, EofResult
 from tests.utils.fakes import FakeAckHandler, FakeQueue
 from workers.word_cleaner.src.main import WordCleaner
-
 
 @pytest.fixture
 def word_cleaner_setup():

@@ -33,9 +33,9 @@ class WordCleaner:
         self.output_word_counter.send(message)
         self.output_article_counter.send(message)
 
-    def process_data_message(self, message, ack, nack):
+    def process_data_message(self, body, ack, nack):
         try:
-            result = partial_results.from_bytes(message)
+            result = partial_results.from_bytes(body)
         except ValueError as e:
             logging.error(f"Error parsing message: {e}")
             nack()
@@ -45,11 +45,9 @@ class WordCleaner:
             logging.info("Received EOF")
             self._send(result.to_tlv())
         elif isinstance(result, partial_results.Article):
-            try:
-                article = result
-            except ValueError as e:
-                logging.error(f"Error parsing article: {e}")
-                nack()
+            article = result
+            if article.in_language not in ["en", "fr"]:
+                ack()
                 return
             if article.abstract:
                 year = int(article.date_modified.split('-')[0])
