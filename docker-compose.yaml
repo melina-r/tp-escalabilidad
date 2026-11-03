@@ -111,20 +111,68 @@ services:
     networks:
       - wikipedia_network
 
-  count_aggregation:
+  count_aggregation_0:
     build:
       context: .
       dockerfile: workers/count_aggregation/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - ID=0
+      - OUTPUT_QUEUE=join_input
+      - UPSTREAM_AMOUNT=1
+      - AGGREGATION_PREFIX=count_aggregation
+      - PYTHONUNBUFFERED=1
     depends_on:
       rabbitmq:
         condition: service_healthy
     networks:
       - wikipedia_network
 
-  mean_aggregation:
+  count_aggregation_1:
+    build:
+      context: .
+      dockerfile: workers/count_aggregation/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - ID=1
+      - OUTPUT_QUEUE=join_input
+      - UPSTREAM_AMOUNT=1
+      - AGGREGATION_PREFIX=count_aggregation
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  mean_aggregation_0:
     build:
       context: .
       dockerfile: workers/mean_aggregation/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - ID=0
+      - OUTPUT_QUEUE=results_queue
+      - UPSTREAM_AMOUNT=2
+      - AGGREGATION_PREFIX=mean_aggregation
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  mean_aggregation_1:
+    build:
+      context: .
+      dockerfile: workers/mean_aggregation/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - ID=1
+      - OUTPUT_QUEUE=results_queue
+      - UPSTREAM_AMOUNT=2
+      - AGGREGATION_PREFIX=mean_aggregation
+      - PYTHONUNBUFFERED=1
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -135,6 +183,11 @@ services:
     build:
       context: .
       dockerfile: workers/join/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=join_input
+      - OUTPUT_QUEUE=results_queue
+      - PYTHONUNBUFFERED=1
     depends_on:
       rabbitmq:
         condition: service_healthy
