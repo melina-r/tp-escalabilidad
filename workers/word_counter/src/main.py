@@ -12,6 +12,14 @@ def handle_sigterm(signum, frame):
     logging.info("[WORD_COUNTER] Señal {signum} recibida. Deteniendo servicios...")
     running = False
 
+class WordCounter:
+    def __init__(self, input_queue=None, output_queue=None):
+        self.input_queue = input_queue
+        self.output_queue = output_queue
+        self.shutdown = False
+
+    pass
+
 def main():
     global running
     logging.basicConfig(level=logging.INFO)
