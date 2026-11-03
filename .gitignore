@@ -224,4 +224,4 @@ pdf-forge-exports/
 
 # Test counter
 test_counter.py
-
+test_article_counter.py
