@@ -1,16 +1,130 @@
 import logging
 import signal
 import sys
-import time
+import threading
+from common import middleware
+import os
+from common.protocol import partial_results
+from zlib import crc32
 
-running = True
+MOM_HOST = os.environ["MOM_HOST"]
+WORD_COUNTER_CONTROL_EXCHANGE = os.environ["WORD_COUNTER_CONTROL_EXCHANGE"]
+INPUT_QUEUE = os.environ["INPUT_QUEUE"]
+AGGREGATION_AMOUNT = int(os.environ["AGGREGATION_AMOUNT"])
+AGGREGATION_PREFIX = os.environ["AGGREGATION_PREFIX"]
 
-def handle_sigterm(signum, frame):
-    """Captura SIGTERM/SIGINT para un Graceful Quit."""
-    global running
+class WordCounter:
+    def __init__(self):
+        self.closing = set()
+        self.flushed = set()
+        self.lock = threading.Lock()
 
-    logging.info("[WORD_COUNTER] Señal {signum} recibida. Deteniendo servicios...")
-    running = False
+        self.eof_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, WORD_COUNTER_CONTROL_EXCHANGE, ["eof"])
+        self.eof_publisher = middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, WORD_COUNTER_CONTROL_EXCHANGE, ["eof"])
+
+        self.input_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+        self.data_output_exchange = []
+        for i in range(AGGREGATION_AMOUNT):
+            self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
+        self.amount_by_word = {}
+
+    def _process_data(self, cleaned):
+        for word in set(cleaned.words):
+            key = (cleaned.client, word)
+            self.amount_by_word[key] = self.amount_by_word.get(
+                key, partial_results.WordCount(cleaned.client, word, 0)
+            ) + partial_results.WordCount(cleaned.client, word, 1, {cleaned.in_language: 1})
+
+    def _process_eof(self, result):
+        client_id = result.client
+        logging.info(f"[WORD_COUNTER] Broadcasting EOF for client {client_id}")
+        for (c_id, word), final_word_item in self.amount_by_word.items():
+            if c_id != client_id:
+                continue
+            # Hash by word
+            self.data_output_exchange[crc32(word.encode("utf-8")) % AGGREGATION_AMOUNT].send(
+                final_word_item.to_tlv()
+            )
+        
+        # After sending all client_id's data, delete it
+        finished_keys = [k for k in self.amount_by_word if k[0] == client_id]
+        for k in finished_keys:
+            del self.amount_by_word[k]
+
+        logging.info(f"[WORD_COUNTER] Broadcasting EOF message for client {client_id}")
+        for data_output_exchange in self.data_output_exchange:
+            data_output_exchange.send(result.to_tlv())
+
+    def _drain_closing(self):
+        with self.lock:
+            for c_id in list(self.closing):
+                self._process_eof(partial_results.EofResult(c_id))
+                self.flushed.add(c_id)
+                self.closing.remove(c_id)
+    
+    def process_data_message(self, message, ack, nack):
+        try:
+            result = partial_results.from_bytes(message)
+        except ValueError as e:
+            logging.error(f"Error parsing message: {e}")
+            nack()
+            return
+        
+        if isinstance(result, partial_results.EofResult):
+            logging.info("Received EOF")
+            self._process_eof(result)
+            with self.lock:
+                self.flushed.add(result.client)
+            
+            self.eof_publisher.send(result.to_tlv())
+            
+        elif isinstance(result, partial_results.CleanedWords):
+            logging.info("Received cleaned words")
+            self._process_data(result)
+  
+        else:
+            logging.error(f"Unknown message type: {type(result)}")
+            nack()
+            return
+            
+        self._drain_closing()
+        ack()
+
+    def eof_receiver(self, message, ack, nack):
+        try:
+            result = partial_results.EofResult.from_bytes(message)
+        except ValueError as e:
+            logging.error(f"Error parsing message: {e}")
+            nack()
+            return
+        
+        with self.lock:
+            if result.client not in self.flushed:
+                self.closing.add(result.client) 
+                self.input_queue.connection.add_callback_threadsafe(self._drain_closing)
+        
+        ack()  
+    
+
+    def handle_sigterm(self, signum, frame):
+        """Captura SIGTERM/SIGINT para un Graceful Quit."""
+        logging.info(f"[WORD_COUNTER] Señal {signum} recibida. Deteniendo servicios...")
+        self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
+        self.eof_exchange.connection.add_callback_threadsafe(self.eof_exchange.stop_consuming)
+
+    def start(self):
+        t = threading.Thread(
+            target=self.eof_exchange.start_consuming,
+            args=(self.eof_receiver,),
+        )
+        t.start()
+        self.input_queue.start_consuming(self.process_data_message)
+        t.join()
+        self.input_queue.close()
+        self.eof_exchange.close()
+        self.eof_publisher.close()
+        for e in self.data_output_exchange:
+            e.close()
 
 class WordCounter:
     def __init__(self, input_queue=None, output_queue=None):
@@ -21,19 +135,18 @@ class WordCounter:
     pass
 
 def main():
-    global running
     logging.basicConfig(level=logging.INFO)
     logging.info("[WORD_COUNTER] Iniciado correctamente. Esperando conexiones/mensajes...")
 
-    signal.signal(signal.SIGTERM, handle_sigterm)
-    signal.signal(signal.SIGINT, handle_sigterm)
+    word_counter = WordCounter()
+    signal.signal(signal.SIGTERM, word_counter.handle_sigterm)
+    signal.signal(signal.SIGINT, word_counter.handle_sigterm)
 
-    while running:
-        time.sleep(1)
+    word_counter.start()
 
     logging.info("[WORD_COUNTER] Proceso finalizado.")
     sys.exit(0)
-    return 0
+
 
 
 if __name__ == "__main__":

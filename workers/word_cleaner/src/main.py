@@ -77,6 +77,7 @@ def main():
     logging.info("[WORD_CLEANER] Iniciado correctamente. Esperando conexiones/mensajes...")
     cleaner = WordCleaner()
     signal.signal(signal.SIGTERM, cleaner.handle_sigterm)
+    signal.signal(signal.SIGINT, cleaner.handle_sigterm)
 
     cleaner.start()
 
