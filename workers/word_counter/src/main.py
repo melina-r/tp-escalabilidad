@@ -134,6 +134,7 @@ def main():
 
     word_counter = WordCounter()
     signal.signal(signal.SIGTERM, word_counter.handle_sigterm)
+    signal.signal(signal.SIGINT, word_counter.handle_sigterm)
 
     word_counter.start()
 
