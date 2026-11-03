@@ -134,3 +134,6 @@ def main():
 
     logging.info("[ARTICLE_WC] Proceso finalizado.")
     sys.exit(0)
+
+if __name__ == "__main__":
+    main()

@@ -78,6 +78,13 @@ services:
     build:
       context: .
       dockerfile: workers/word_counter/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=words_queue
+      - WORD_COUNTER_CONTROL_EXCHANGE=word_counter_control
+      - AGGREGATION_AMOUNT=2
+      - AGGREGATION_PREFIX=count_aggregation
+      - PYTHONUNBUFFERED=1
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -88,6 +95,14 @@ services:
     build:
       context: .
       dockerfile: workers/article_word_counter/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=article_words_queue
+      - ARTICLE_WC_CONTROL_EXCHANGE=article_wc_control
+      - AGGREGATION_AMOUNT=2
+      - AGGREGATION_PREFIX=mean_aggregation
+      - BATCH_SIZE=100
+      - PYTHONUNBUFFERED=1
     deploy:
       replicas: 2
     depends_on:
