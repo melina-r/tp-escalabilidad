@@ -16,7 +16,7 @@ def word_cleaner_setup():
     worker = WordCleaner(
         input_queue=FakeQueue(),
         output_word_counter=word_counter_queue,
-        output_article_counter=article_word_counter_queue
+        output_article_counter=article_word_counter_queue,
     )
     return worker, word_counter_queue, article_word_counter_queue, ack_handler
 
@@ -31,13 +31,11 @@ def test_word_cleaner_english_stopwords_and_lowercasing(word_cleaner_setup):
         date_created="2019-01-01",
         date_modified="2019-01-01",
         name="Test Article",
-        abstract="The spring is located next to the palace."
+        abstract="The spring is located next to the palace.",
     )
 
     worker.process_data_message(
-        body=article.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack
+        body=article.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     assert ack_handler.acked is True
@@ -52,30 +50,93 @@ def test_word_cleaner_english_stopwords_and_lowercasing(word_cleaner_setup):
     assert sorted(result.words) == sorted(["spring", "located", "next", "palace"])
 
 
-def test_word_cleaner_deduplicates_words_per_abstract(word_cleaner_setup):
-    worker, word_counter_q, _, ack_handler = word_cleaner_setup
+def test_word_cleaner_french_stopwords_and_lowercasing(word_cleaner_setup):
+    worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
 
     article = Article(
         client="client_1",
         url="https://example.com/2",
-        in_language="en",
+        in_language="fr",
         date_created="2019-01-01",
         date_modified="2019-01-01",
-        name="Test Article 2",
-        abstract="Water spring water Shusha spring!"
+        name="Article de test",
+        abstract="Le PRINTEMPS est situé à côté du Palais.",
     )
 
     worker.process_data_message(
-        body=article.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack
+        body=article.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     assert ack_handler.acked is True
+    assert len(word_counter_q.sent_objects) == 1
+    assert len(article_word_counter_q.sent_objects) == 1
+
     result = word_counter_q.sent_objects[0]
-    # Cada palabra debe estar 1 sola vez
-    assert len(result.words) == len(set(result.words))
-    assert sorted(result.words) == sorted(["water", "spring", "shusha"])
+    assert isinstance(result, CleanedWords)
+    assert result.client == "client_1"
+    assert result.in_language == "fr"
+    # Sorteamos para comparar sets de palabras sin importar orden
+    assert sorted(result.words) == sorted(["printemps", "situé", "côté", "palais"])
+
+
+def test_word_cleaner_numbers_are_filtered_out(word_cleaner_setup):
+    worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
+
+    article = Article(
+        client="client_1",
+        url="https://example.com/4",
+        in_language="en",
+        date_created="2019-01-01",
+        date_modified="2019-01-01",
+        name="Article with numbers",
+        abstract="The year 2020 was challenging. In 2021, things improved.",
+    )
+
+    worker.process_data_message(
+        body=article.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+    )
+
+    assert ack_handler.acked is True
+    assert len(word_counter_q.sent_objects) == 1
+    assert len(article_word_counter_q.sent_objects) == 1
+
+    result = word_counter_q.sent_objects[0]
+    assert isinstance(result, CleanedWords)
+    assert result.client == "client_1"
+    assert result.in_language == "en"
+    # Aseguramos que los números no estén presentes en las palabras limpiadas
+    assert all(not any(char.isdigit() for char in word) for word in result.words)
+
+
+def test_word_duplicates_are_emmited(word_cleaner_setup):
+    worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
+
+    article = Article(
+        client="client_1",
+        url="https://example.com/5",
+        in_language="en",
+        date_created="2019-01-01",
+        date_modified="2019-01-01",
+        name="Article with duplicates",
+        abstract="The spring is located next to the palace. The palace is beautiful.",
+    )
+
+    worker.process_data_message(
+        body=article.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+    )
+
+    assert ack_handler.acked is True
+    assert len(word_counter_q.sent_objects) == 1
+    assert len(article_word_counter_q.sent_objects) == 1
+
+    result = word_counter_q.sent_objects[0]
+    assert isinstance(result, CleanedWords)
+    assert result.client == "client_1"
+    assert result.in_language == "en"
+    # Verificamos que las palabras duplicadas se emitan correctamente
+    assert sorted(result.words) == sorted(
+        ["spring", "located", "next", "palace", "palace", "beautiful"]
+    )
 
 
 def test_word_cleaner_unsupported_language_emits_nothing(word_cleaner_setup):
@@ -88,13 +149,11 @@ def test_word_cleaner_unsupported_language_emits_nothing(word_cleaner_setup):
         date_modified="2019-01-01",
         date_created="2019-01-01",
         name="Articulo en español",
-        abstract="Este es un articulo en español."
+        abstract="Este es un articulo en español.",
     )
 
     worker.process_data_message(
-        body=article.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack
+        body=article.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     # Debe confirmar el mensaje pero sin enviarlo a los siguientes workers
@@ -109,9 +168,7 @@ def test_word_cleaner_eof_propagation(word_cleaner_setup):
     eof_msg = EofResult(client="client_1")
 
     worker.process_data_message(
-        body=eof_msg.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack
+        body=eof_msg.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     assert ack_handler.acked is True

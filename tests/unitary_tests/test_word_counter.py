@@ -23,13 +23,11 @@ def test_word_counter_english_words_emits_individual_counts(word_counter_setup):
         in_language="en",
         url="https://example.com/article1",
         year=2019,
-        words=["shusha", "palace"]
+        words=["shusha", "palace"],
     )
 
     worker.process_data_message(
-        body=cleaned_words.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack
+        body=cleaned_words.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     # Verificar ACK y cantidad de mensajes emitidos
@@ -52,6 +50,41 @@ def test_word_counter_english_words_emits_individual_counts(word_counter_setup):
     assert msg2.lang == {"en": 1, "fr": 0}
 
 
+def test_word_counter_multiple_occurrences_accumulates_counts(word_counter_setup):
+    worker, output_queue, ack_handler = word_counter_setup
+
+    cleaned_words = CleanedWords(
+        client="client_1",
+        in_language="en",
+        url="https://example.com/article1",
+        year=2019,
+        words=["shusha", "palace", "shusha"],
+    )
+
+    worker.process_data_message(
+        body=cleaned_words.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+    )
+
+    assert ack_handler.acked is True
+    assert len(output_queue.sent_objects) == 2
+
+    # Verificar que 'shusha' tenga un conteo acumulado de 2
+    shusha_msg = next(
+        (msg for msg in output_queue.sent_objects if msg.word == "shusha"), None
+    )
+    assert shusha_msg is not None
+    assert shusha_msg.count == 2
+    assert shusha_msg.lang == {"en": 2, "fr": 0}
+
+    # Verificar que 'palace' tenga un conteo de 1
+    palace_msg = next(
+        (msg for msg in output_queue.sent_objects if msg.word == "palace"), None
+    )
+    assert palace_msg is not None
+    assert palace_msg.count == 1
+    assert palace_msg.lang == {"en": 1, "fr": 0}
+
+
 def test_word_counter_french_words_emits_french_language_flag(word_counter_setup):
     worker, output_queue, ack_handler = word_counter_setup
 
@@ -60,13 +93,11 @@ def test_word_counter_french_words_emits_french_language_flag(word_counter_setup
         in_language="fr",
         url="https://example.com/article2",
         year=2020,
-        words=["château"]
+        words=["château"],
     )
 
     worker.process_data_message(
-        body=cleaned_words.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack
+        body=cleaned_words.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     assert ack_handler.acked is True
@@ -88,13 +119,11 @@ def test_word_counter_empty_words_list_emits_nothing(word_counter_setup):
         in_language="en",
         url="https://example.com/article3",
         year=2021,
-        words=[]
+        words=[],
     )
 
     worker.process_data_message(
-        body=cleaned_words.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack
+        body=cleaned_words.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     assert ack_handler.acked is True
@@ -107,9 +136,7 @@ def test_word_counter_eof_propagation(word_counter_setup):
     eof_msg = EofResult(client="client_1")
 
     worker.process_data_message(
-        body=eof_msg.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack
+        body=eof_msg.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     assert ack_handler.acked is True

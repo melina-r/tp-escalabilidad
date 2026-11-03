@@ -19,16 +19,11 @@ def test_join_accumulates_without_emitting_before_eof(join_setup):
     worker, results_queue, ack_handler = join_setup
 
     word_msg = WordCount(
-        client="client_1",
-        word="hotel",
-        count=15,
-        lang={"en": 10, "fr": 5}
+        client="client_1", word="hotel", count=15, lang={"en": 10, "fr": 5}
     )
 
     worker.process_data_message(
-        body=word_msg.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack
+        body=word_msg.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     # Durante la acumulación no debe emitirse nada
@@ -40,23 +35,33 @@ def test_join_q3_shared_words_filter_on_eof(join_setup):
     worker, results_queue, ack_handler = join_setup
 
     # 1. "hotel": en ambos idiomas -> DEBE EMITIRSE para Q3
-    msg_hotel = WordCount(client="client_1", word="hotel", count=15, lang={"en": 10, "fr": 5})
+    msg_hotel = WordCount(
+        client="client_1", word="hotel", count=15, lang={"en": 10, "fr": 5}
+    )
     # 2. "apple": solo inglés -> NO debe emitirse para Q3
-    msg_apple = WordCount(client="client_1", word="apple", count=10, lang={"en": 10, "fr": 0})
+    msg_apple = WordCount(
+        client="client_1", word="apple", count=10, lang={"en": 10, "fr": 0}
+    )
     # 3. "croissant": solo francés -> NO debe emitirse para Q3
-    msg_croissant = WordCount(client="client_1", word="croissant", count=5, lang={"en": 0, "fr": 5})
+    msg_croissant = WordCount(
+        client="client_1", word="croissant", count=5, lang={"en": 0, "fr": 5}
+    )
 
     for msg in [msg_hotel, msg_apple, msg_croissant]:
         worker.process_data_message(msg.to_tlv(), ack=lambda: None, nack=lambda: None)
 
     # Enviar EOF para activar la emisión de resultados
     eof = EofResult(client="client_1")
-    worker.process_data_message(eof.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack)
+    worker.process_data_message(
+        eof.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+    )
 
     assert ack_handler.acked is True
 
     # Filtrar únicamente los objetos de tipo SharedWord (Q3)
-    shared_words = [obj for obj in results_queue.sent_objects if isinstance(obj, SharedWord)]
+    shared_words = [
+        obj for obj in results_queue.sent_objects if isinstance(obj, SharedWord)
+    ]
 
     assert len(shared_words) == 1
     assert shared_words[0].word == "hotel"
@@ -69,16 +74,15 @@ def test_join_q4_top_20_words_ordering_and_limit(join_setup):
     # Generar 25 palabras con conteos del 1 al 25
     for i in range(1, 26):
         msg = WordCount(
-            client="client_1",
-            word=f"word_{i}",
-            count=i,
-            lang={"en": i, "fr": 0}
+            client="client_1", word=f"word_{i}", count=i, lang={"en": i, "fr": 0}
         )
         worker.process_data_message(msg.to_tlv(), ack=lambda: None, nack=lambda: None)
 
     # Trigger con EOF
     eof = EofResult(client="client_1")
-    worker.process_data_message(eof.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack)
+    worker.process_data_message(
+        eof.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+    )
 
     # Filtrar resultados de Q4 (TopWord)
     top_words = [obj for obj in results_queue.sent_objects if isinstance(obj, Top20)]
@@ -106,7 +110,9 @@ def test_join_emits_eof_after_results(join_setup):
     worker.process_data_message(msg.to_tlv(), ack=lambda: None, nack=lambda: None)
 
     eof = EofResult(client="client_1")
-    worker.process_data_message(eof.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack)
+    worker.process_data_message(
+        eof.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+    )
 
     # El último objeto enviado a la cola debe ser el EofResult
     last_message = results_queue.sent_objects[-1]
