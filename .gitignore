@@ -222,5 +222,5 @@ __marimo__/
 # PDF Forge exports
 pdf-forge-exports/
 
-# Test files
-test_*.py
+# Test files (scripts de prueba manuales en la raíz)
+/test_*.py

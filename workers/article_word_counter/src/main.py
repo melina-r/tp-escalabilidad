@@ -15,19 +15,22 @@ AGGREGATION_PREFIX = os.environ["AGGREGATION_PREFIX"]
 BATCH_SIZE = int(os.environ["BATCH_SIZE"])
 
 class ArticleWordCounter:
-    def __init__(self):
+    def __init__(self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None):
         self.closing = set()
         self.flushed = set()
         self.lock = threading.Lock()
 
-        self.eof_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, ARTICLE_WC_CONTROL_EXCHANGE, ["eof"])
-        self.eof_publisher = middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, ARTICLE_WC_CONTROL_EXCHANGE, ["eof"])
+        self.eof_exchange = eof_exchange or middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, ARTICLE_WC_CONTROL_EXCHANGE, ["eof"])
+        self.eof_publisher = eof_publisher or middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, ARTICLE_WC_CONTROL_EXCHANGE, ["eof"])
 
-        self.input_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
-        self.data_output_exchange = []
-        for i in range(AGGREGATION_AMOUNT):
-            self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
-    
+        self.input_queue = input_queue or middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+        if output_queue is not None:
+            self.data_output_exchange = [output_queue]
+        else:
+            self.data_output_exchange = []
+            for i in range(AGGREGATION_AMOUNT):
+                self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
+
         self.batches = {}
 
     def _process_data(self, cleaned):
@@ -61,9 +64,9 @@ class ArticleWordCounter:
                 self.flushed.add(c_id)
                 self.closing.remove(c_id)
     
-    def process_data_message(self, message, ack, nack):
+    def process_data_message(self, body, ack, nack):
         try:
-            result = partial_results.from_bytes(message)
+            result = partial_results.from_bytes(body)
         except ValueError as e:
             logging.error(f"Error parsing message: {e}")
             nack()
@@ -88,9 +91,9 @@ class ArticleWordCounter:
         self._drain_closing()
         ack()
 
-    def eof_receiver(self, message, ack, nack):
+    def eof_receiver(self, body, ack, nack):
         try:
-            result = partial_results.EofResult.from_bytes(message)
+            result = partial_results.EofResult.from_bytes(body)
         except ValueError as e:
             logging.error(f"Error parsing message: {e}")
             nack()

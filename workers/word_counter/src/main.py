@@ -14,19 +14,24 @@ AGGREGATION_AMOUNT = int(os.environ["AGGREGATION_AMOUNT"])
 AGGREGATION_PREFIX = os.environ["AGGREGATION_PREFIX"]
 
 class WordCounter:
-    def __init__(self):
+    def __init__(self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None):
         self.closing = set()
         self.flushed = set()
         self.lock = threading.Lock()
 
-        self.eof_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, WORD_COUNTER_CONTROL_EXCHANGE, ["eof"])
-        self.eof_publisher = middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, WORD_COUNTER_CONTROL_EXCHANGE, ["eof"])
+        self.eof_exchange = eof_exchange or middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, WORD_COUNTER_CONTROL_EXCHANGE, ["eof"])
+        self.eof_publisher = eof_publisher or middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, WORD_COUNTER_CONTROL_EXCHANGE, ["eof"])
 
-        self.input_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
-        self.data_output_exchange = []
-        for i in range(AGGREGATION_AMOUNT):
-            self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
+        self.input_queue = input_queue or middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+        if output_queue is not None:
+            self.data_output_exchange = [output_queue]
+        else:
+            self.data_output_exchange = []
+            for i in range(AGGREGATION_AMOUNT):
+                self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
+        
         self.amount_by_word = {}
+
 
     def _process_data(self, cleaned):
         for word in set(cleaned.words):
@@ -42,7 +47,7 @@ class WordCounter:
             if c_id != client_id:
                 continue
             # Hash by word
-            self.data_output_exchange[crc32(word.encode("utf-8")) % AGGREGATION_AMOUNT].send(
+            self.data_output_exchange[crc32(word.encode("utf-8")) % len(self.data_output_exchange)].send(
                 final_word_item.to_tlv()
             )
         
@@ -62,9 +67,9 @@ class WordCounter:
                 self.flushed.add(c_id)
                 self.closing.remove(c_id)
     
-    def process_data_message(self, message, ack, nack):
+    def process_data_message(self, body, ack, nack):
         try:
-            result = partial_results.from_bytes(message)
+            result = partial_results.from_bytes(body)
         except ValueError as e:
             logging.error(f"Error parsing message: {e}")
             nack()
@@ -90,9 +95,9 @@ class WordCounter:
         self._drain_closing()
         ack()
 
-    def eof_receiver(self, message, ack, nack):
+    def eof_receiver(self, body, ack, nack):
         try:
-            result = partial_results.EofResult.from_bytes(message)
+            result = partial_results.EofResult.from_bytes(body)
         except ValueError as e:
             logging.error(f"Error parsing message: {e}")
             nack()
@@ -125,14 +130,6 @@ class WordCounter:
         self.eof_publisher.close()
         for e in self.data_output_exchange:
             e.close()
-
-class WordCounter:
-    def __init__(self, input_queue=None, output_queue=None):
-        self.input_queue = input_queue
-        self.output_queue = output_queue
-        self.shutdown = False
-
-    pass
 
 def main():
     logging.basicConfig(level=logging.INFO)
