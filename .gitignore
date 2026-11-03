@@ -222,3 +222,6 @@ __marimo__/
 # PDF Forge exports
 pdf-forge-exports/
 
+# Test counter
+test_counter.py
+
