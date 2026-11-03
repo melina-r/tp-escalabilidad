@@ -222,3 +222,5 @@ __marimo__/
 # PDF Forge exports
 pdf-forge-exports/
 
+# Test files
+test_*.py
