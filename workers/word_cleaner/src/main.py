@@ -24,10 +24,10 @@ def extract_non_stopwords(abstract):
     return [w for w in words if w not in STOP_WORDS and not re.fullmatch(NUMBER_REGEX, w)]
 
 class WordCleaner:
-    def __init__(self):
-        self.input_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
-        self.output_word_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_WORDS_QUEUE)
-        self.output_article_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_ARTICLES_QUEUE)
+    def __init__(self, input_queue=None, output_word_counter=None, output_article_counter=None):
+        self.input_queue =  middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE) if input_queue is None else input_queue
+        self.output_word_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_WORDS_QUEUE) if output_word_counter is None else output_word_counter
+        self.output_article_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_ARTICLES_QUEUE) if output_article_counter is None else output_article_counter
 
     def _send(self, message):
         self.output_word_counter.send(message)
@@ -40,19 +40,19 @@ class WordCleaner:
             logging.error(f"Error parsing message: {e}")
             nack()
             return
-        
+
         if isinstance(result, partial_results.EofResult):
             logging.info("Received EOF")
             self._send(result.to_tlv())
-        elif isinstance(result, partial_results.ArticleResult):
+        elif isinstance(result, partial_results.Article):
             try:
-                article = result.article
+                article = result
             except ValueError as e:
                 logging.error(f"Error parsing article: {e}")
                 nack()
                 return
             if article.abstract:
-                year = int(article.date_modified.split('-')[0]) 
+                year = int(article.date_modified.split('-')[0])
                 words = extract_non_stopwords(article.abstract)
                 out = partial_results.CleanedWords(
                     article.client, article.in_language, article.url, year, words

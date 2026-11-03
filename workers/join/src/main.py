@@ -15,17 +15,35 @@ INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "join_input")  # word_counter_output
 OUTPUT_QUEUE = os.environ.get("OUTPUT_QUEUE", "join_output")  # gateway input
 
 class Join:
-    def __init__(self):
-        self.input_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
-        self.output_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
+    def __init__(self, input_queue=None, output_queue=None):
+        if input_queue is None and output_queue is None:
+            input_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+            output_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
+        self.input_queue = input_queue
+        self.output_queue = output_queue
         self.shutdown = False
         self.eof_by_client = {}  # Diccionario para rastrear EOF por cliente
         self.words_by_client = {}  # Diccionario para almacenar palabras por cliente
 
-    def process_data_message(self, message, ack, nack):
+    def process_data_message(self, body, ack, nack):
         # message -> WordCount {client: str, word: str, count: int, lang: dict[str, int]}
         try:
-            word_count = WordCount.from_bytes(message)
+            result_type = TypeResult.from_bytes(body[:1])
+        except ValueError as e:
+            logging.error(f"[JOIN] Tipo de mensaje inválido: {e}")
+            nack()
+            return
+
+        if result_type == TypeResult.EOF:
+            self.process_eof_message(body, ack, nack)
+            return
+        if result_type != TypeResult.WORD_COUNT:
+            logging.error(f"[JOIN] Tipo de mensaje inesperado: {result_type}")
+            nack()
+            return
+
+        try:
+            word_count = WordCount.from_bytes(body)
         except Exception as e:
             logging.error(f"[JOIN] Error al procesar el mensaje: {e}")
             nack()
@@ -76,12 +94,19 @@ class Join:
         for word_count in top_20_words:
             self.output_queue.send(Top20(word_count.client, word_count.word, word_count.count).to_tlv())
 
+        self.output_queue.send(eof_result.to_tlv())
         del self.words_by_client[client_id]
         del self.eof_by_client[client_id]
 
     def start(self):
         def callback(message, ack, nack):
-            result_type = message[0]
+            try:
+                result_type = TypeResult.from_bytes(message[:1])
+            except ValueError as e:
+                logging.error(f"[JOIN] Tipo de mensaje inválido: {e}")
+                nack()
+                return
+
             if result_type == TypeResult.EOF:
                 self.process_eof_message(message, ack, nack)
             elif result_type == TypeResult.WORD_COUNT:

@@ -11,10 +11,10 @@ OUTPUT_QUEUE = os.environ.get("OUTPUT_QUEUE", "year_filter_output")
 NEXT_STEP_QUEUE = os.environ.get("NEXT_STEP_QUEUE", "next_step_queue")
 
 class YearFilter:
-    def __init__(self):
-        self.input_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
-        self.output_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
-        self.next_step_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, NEXT_STEP_QUEUE)
+    def __init__(self, input_queue=None, output_queue=None, next_step_queue=None):
+        self.input_queue = input_queue or MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+        self.output_queue = output_queue or MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
+        self.next_step_queue = next_step_queue or MessageMiddlewareQueueRabbitMQ(MOM_HOST, NEXT_STEP_QUEUE)
         self.shutdown = False
 
     def process_data_message(self, message, ack, nack):
