@@ -7,8 +7,6 @@ import os
 from common.protocol import partial_results
 from zlib import crc32
 
-running = True
-
 MOM_HOST = os.environ["MOM_HOST"]
 WORD_COUNTER_CONTROL_EXCHANGE = os.environ["WORD_COUNTER_CONTROL_EXCHANGE"]
 INPUT_QUEUE = os.environ["INPUT_QUEUE"]

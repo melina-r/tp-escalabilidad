@@ -1,32 +1,136 @@
 import logging
 import signal
 import sys
-import time
+import threading
+from common import middleware
+import os
+from common.protocol import partial_results
+from zlib import crc32
 
-running = True
+MOM_HOST = os.environ["MOM_HOST"]
+ARTICLE_WC_CONTROL_EXCHANGE = os.environ["ARTICLE_WC_CONTROL_EXCHANGE"]
+INPUT_QUEUE = os.environ["INPUT_QUEUE"]
+AGGREGATION_AMOUNT = int(os.environ["AGGREGATION_AMOUNT"])
+AGGREGATION_PREFIX = os.environ["AGGREGATION_PREFIX"]
+BATCH_SIZE = int(os.environ["BATCH_SIZE"])
 
-def handle_sigterm(signum, frame):
-    """Captura SIGTERM/SIGINT para un Graceful Quit."""
-    global running
+class ArticleWordCounter:
+    def __init__(self):
+        self.closing = set()
+        self.flushed = set()
+        self.lock = threading.Lock()
 
-    logging.info("[ARTICLE_WC] Señal {signum} recibida. Deteniendo servicios...")
-    running = False
+        self.eof_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, ARTICLE_WC_CONTROL_EXCHANGE, ["eof"])
+        self.eof_publisher = middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, ARTICLE_WC_CONTROL_EXCHANGE, ["eof"])
+
+        self.input_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+        self.data_output_exchange = []
+        for i in range(AGGREGATION_AMOUNT):
+            self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
+    
+        self.batches = {}
+
+    def _process_data(self, cleaned):
+        record = partial_results.ArticleWordCount(
+            cleaned.client, cleaned.url, len(cleaned.words), cleaned.year
+        )
+        self.batches.setdefault(cleaned.client, []).append(record)
+        if len(self.batches[cleaned.client]) >= BATCH_SIZE:
+            self._flush_batch(cleaned.client)
+
+    def _process_eof(self, result):
+        client_id = result.client
+        self._flush_batch(client_id)                          # resto del batch pendiente
+        target = crc32(client_id.encode("utf-8")) % AGGREGATION_AMOUNT
+        self.data_output_exchange[target].send(result.to_tlv())  # EOF SOLO a su réplica
+        self.batches.pop(client_id, None)
+
+    def _flush_batch(self, client_id):
+        batch = self.batches.get(client_id, [])
+        if not batch:
+            return
+        target = crc32(client_id.encode("utf-8")) % AGGREGATION_AMOUNT
+        for record in batch:
+            self.data_output_exchange[target].send(record.to_tlv())
+        self.batches[client_id] = []
+
+    def _drain_closing(self):
+        with self.lock:
+            for c_id in list(self.closing):
+                self._process_eof(partial_results.EofResult(c_id))
+                self.flushed.add(c_id)
+                self.closing.remove(c_id)
+    
+    def process_data_message(self, message, ack, nack):
+        try:
+            result = partial_results.from_bytes(message)
+        except ValueError as e:
+            logging.error(f"Error parsing message: {e}")
+            nack()
+            return
+        
+        if isinstance(result, partial_results.EofResult):
+            logging.info("Received EOF")
+            self._process_eof(result)
+            with self.lock:
+                self.flushed.add(result.client)
+            
+            self.eof_publisher.send(result.to_tlv())
+            
+        elif isinstance(result, partial_results.CleanedWords):
+            self._process_data(result)
+  
+        else:
+            logging.error(f"Unknown message type: {type(result)}")
+            nack()
+            return
+            
+        self._drain_closing()
+        ack()
+
+    def eof_receiver(self, message, ack, nack):
+        try:
+            result = partial_results.EofResult.from_bytes(message)
+        except ValueError as e:
+            logging.error(f"Error parsing message: {e}")
+            nack()
+            return
+        
+        with self.lock:
+            if result.client not in self.flushed:
+                self.closing.add(result.client) 
+                self.input_queue.connection.add_callback_threadsafe(self._drain_closing)
+        
+        ack()  
+
+    def handle_sigterm(self, signum, frame):
+        logging.info(f"[ARTICLE_WC] Señal {signum} recibida...")
+        self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
+        self.eof_exchange.connection.add_callback_threadsafe(self.eof_exchange.stop_consuming)
+
+    def start(self):
+        t = threading.Thread(
+            target=self.eof_exchange.start_consuming,
+            args=(self.eof_receiver,),
+        )
+        t.start()
+        self.input_queue.start_consuming(self.process_data_message)
+        t.join()
+        self.input_queue.close()
+        self.eof_exchange.close()
+        self.eof_publisher.close()
+        for e in self.data_output_exchange:
+            e.close()
 
 def main():
-    global running
     logging.basicConfig(level=logging.INFO)
     logging.info("[ARTICLE_WC] Iniciado correctamente. Esperando conexiones/mensajes...")
 
-    signal.signal(signal.SIGTERM, handle_sigterm)
-    signal.signal(signal.SIGINT, handle_sigterm)
+    article_word_counter = ArticleWordCounter()
+    signal.signal(signal.SIGTERM, article_word_counter.handle_sigterm)
+    signal.signal(signal.SIGINT, article_word_counter.handle_sigterm)
 
-    while running:
-        time.sleep(1)
+    article_word_counter.start()
 
     logging.info("[ARTICLE_WC] Proceso finalizado.")
     sys.exit(0)
-    return 0
-
-
-if __name__ == "__main__":
-    main()
