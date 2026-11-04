@@ -125,13 +125,16 @@ class WordCounter:
             args=(self.eof_receiver,),
         )
         t.start()
-        self.input_queue.start_consuming(self.process_data_message)
-        t.join()
-        self.input_queue.close()
-        self.eof_exchange.close()
-        self.eof_publisher.close()
-        for e in self.data_output_exchange:
-            e.close()
+        try:
+            self.input_queue.start_consuming(self.process_data_message)
+        finally:
+            self.eof_exchange.stop_consuming()
+            t.join()
+            self.input_queue.close()
+            self.eof_exchange.close()
+            self.eof_publisher.close()
+            for e in self.data_output_exchange:
+                e.close()
 
 def main():
     logging.basicConfig(level=logging.INFO)

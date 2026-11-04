@@ -3,6 +3,7 @@ import multiprocessing
 import os
 import signal
 import socket
+import threading
 
 from message_handler import MessageHandler
 
@@ -17,9 +18,10 @@ OUTPUT_QUEUE = os.environ["OUTPUT_QUEUE"]
 QUERY_COUNT = 4
 
 
-def handle_client_request(client_socket, handler):
-    input_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+def handle_client_request(client_socket, handler, shutdown_event):
+    input_queue = None
     try:
+        input_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
         while True:
             msg_type, body = ext.recv_msg(client_socket)
 
@@ -35,15 +37,18 @@ def handle_client_request(client_socket, handler):
 
             raise ValueError(f"Unexpected client message type: {msg_type}")
     except socket.error:
-        logging.error("The connection with the client was lost")
+        if not shutdown_event.is_set():
+            logging.error("The connection with the client was lost")
     except Exception:
         logging.exception("Error processing client data")
     finally:
-        input_queue.close()
+        if input_queue is not None:
+            input_queue.close()
 
 
-def handle_client_response(client_socket, handler):
-    output_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
+def handle_client_response(client_socket, handler, shutdown_event):
+    output_queue = None
+    shutdown_thread = None
     eof_count = 0
 
     def consume_result(message, ack, nack):
@@ -61,7 +66,8 @@ def handle_client_response(client_socket, handler):
                 ext.send_msg(client_socket, ext.MsgType.RESULT, query_id, fields)
             ack()
         except socket.error:
-            logging.error("The connection with the client was lost")
+            if not shutdown_event.is_set():
+                logging.error("The connection with the client was lost")
             ack()
             output_queue.stop_consuming()
         except Exception:
@@ -69,17 +75,37 @@ def handle_client_response(client_socket, handler):
             nack()
 
     try:
+        output_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
+        shutdown_thread = threading.Thread(
+            target=stop_consuming_on_shutdown,
+            args=(output_queue, shutdown_event),
+            daemon=True,
+        )
+        shutdown_thread.start()
         output_queue.start_consuming(consume_result)
     finally:
-        output_queue.close()
         try:
-            client_socket.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        client_socket.close()
+            shutdown_event.set()
+            if shutdown_thread is not None:
+                shutdown_thread.join()
+        finally:
+            if output_queue is not None:
+                output_queue.close()
+            try:
+                client_socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            client_socket.close()
 
 
-def handle_sigterm(server_socket, client_socket):
+def stop_consuming_on_shutdown(output_queue, shutdown_event):
+    shutdown_event.wait()
+    output_queue.stop_consuming()
+
+
+def handle_signal(signum, frame, server_socket, client_socket, shutdown_event):
+    logging.info("Received %s signal. Shutting down gateway.", signal.Signals(signum).name)
+    shutdown_event.set()
     try:
         server_socket.shutdown(socket.SHUT_RDWR)
     except OSError:
@@ -90,34 +116,52 @@ def handle_sigterm(server_socket, client_socket):
         pass
 
 
-def main():
+def main(): # TODO: check si está bien no usar pool
     logging.basicConfig(level=logging.INFO)
+    shutdown_event = multiprocessing.Event()
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
         server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server_socket.bind((SERVER_HOST, SERVER_PORT))
         server_socket.listen(1)
         logging.info("[GATEWAY] Listening to connections")
-        client_socket, _ = server_socket.accept()
-        handler = MessageHandler()
+        client_socket = None
+        pool = None
+        try:
+            client_socket, _ = server_socket.accept()
+            handler = MessageHandler()
+            signal_handler = lambda signum, frame: handle_signal(
+                signum,
+                frame,
+                server_socket,
+                client_socket,
+                shutdown_event,
+            )
+            signal.signal(signal.SIGTERM, signal_handler)
+            signal.signal(signal.SIGINT, signal_handler)
 
-        with multiprocessing.Pool(processes=2) as pool:
+            pool = multiprocessing.Pool(processes=2)
             response_task = pool.apply_async(
-                handle_client_response, (client_socket, handler)
+                handle_client_response,
+                (client_socket, handler, shutdown_event),
             )
             request_task = pool.apply_async(
-                handle_client_request, (client_socket, handler)
-            )
-            signal.signal(
-                signal.SIGTERM,
-                lambda signum, frame: handle_sigterm(
-                    server_socket, client_socket
-                ),
+                handle_client_request,
+                (client_socket, handler, shutdown_event),
             )
             request_task.get()
             response_task.get()
-
-        client_socket.close()
+        finally:
+            shutdown_event.set()
+            if client_socket is not None:
+                try:
+                    client_socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                client_socket.close()
+            if pool is not None:
+                pool.close()
+                pool.join()
     return 0
 
 

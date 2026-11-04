@@ -65,10 +65,12 @@ class WordCleaner:
         self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
 
     def start(self):
-        self.input_queue.start_consuming(self.process_data_message)
-        self.input_queue.close()
-        self.output_word_counter.close()
-        self.output_article_counter.close()
+        try:
+            self.input_queue.start_consuming(self.process_data_message)
+        finally:
+            self.input_queue.close()
+            self.output_word_counter.close()
+            self.output_article_counter.close()
 
 def main():
     logging.basicConfig(level=logging.INFO)

@@ -26,26 +26,39 @@ class Client:
 
     def __init__(self):
         self.closed = False
-        self._prev_sigterm_handler = signal.signal(signal.SIGTERM, self.handle_sigterm)
+        self.server_socket = None
+        self._signal_handlers = {
+            signal.SIGTERM: signal.signal(signal.SIGTERM, self.handle_signal),
+            signal.SIGINT: signal.signal(signal.SIGINT, self.handle_signal),
+        }
 
-    def handle_sigterm(self, signum, frame):
-        logging.info("Recieved SIGTERM signal")
+    def handle_signal(self, signum, frame):
+        logging.info("Received %s signal", signal.Signals(signum).name)
         self.closed = True
         self.disconnect()
 
-        if self._prev_sigterm_handler:
-            self._prev_sigterm_handler(signum, frame)
-
     def connect(self, server_host, server_port):
         self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.server_socket.connect((server_host, server_port))
+        try:
+            self.server_socket.connect((server_host, server_port))
+        except Exception:
+            self.disconnect()
+            raise
 
     def disconnect(self):
-        if self.server_socket:
+        if self.server_socket is not None:
+            server_socket = self.server_socket
+            self.server_socket = None
             try:
-                self.server_socket.shutdown(socket.SHUT_RDWR)
+                server_socket.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+            finally:
+                server_socket.close()
+
+        for signum, previous_handler in self._signal_handlers.items():
+            signal.signal(signum, previous_handler)
+        self._signal_handlers.clear()
 
     def send_article_records(self, input_file):
         logging.info("Sending article records")
@@ -110,8 +123,7 @@ def main() -> int:
         logging.error(e)
         return 2
     finally:
-        if not client.closed:
-            client.disconnect()
+        client.disconnect()
 
     return 0
 

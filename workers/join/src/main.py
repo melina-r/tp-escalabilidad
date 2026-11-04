@@ -121,8 +121,11 @@ class Join:
         if self.shutdown:
             return
         self.shutdown = True
-        self.input_queue.stop_consuming()
-        self.output_queue.close()
+        try:
+            self.input_queue.stop_consuming()
+        finally:
+            self.input_queue.close()
+            self.output_queue.close()
 
     def handle_sigterm(self, signum, frame):
         """Captura SIGTERM/SIGINT para un Graceful Quit."""
@@ -134,6 +137,7 @@ def main():
     logging.basicConfig(level=logging.INFO)
     join = Join()
     signal.signal(signal.SIGTERM, join.handle_sigterm)
+    signal.signal(signal.SIGINT, join.handle_sigterm)
     try:
         join.start()
     except KeyboardInterrupt:
