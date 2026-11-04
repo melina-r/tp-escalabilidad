@@ -1,16 +1,12 @@
 import os
-import pytest
 
-# El worker lee env vars al importar — hay que setearlas antes del import
-os.environ.setdefault("MOM_HOST", "fake")
-os.environ.setdefault("ARTICLE_WC_CONTROL_EXCHANGE", "control_ex")
-os.environ.setdefault("INPUT_QUEUE", "article_words_queue")
-os.environ.setdefault("AGGREGATION_AMOUNT", "2")
-os.environ.setdefault("AGGREGATION_PREFIX", "mean_aggregation")
-os.environ.setdefault("BATCH_SIZE", "3")
+import pytest
 
 from common.protocol.partial_results import CleanedWords
 from tests.utils.fakes import FakeAckHandler, FakeQueue
+
+os.environ.setdefault("AGGREGATION_AMOUNT", "2")
+
 from workers.article_word_counter.src.main import ArticleWordCounter
 
 

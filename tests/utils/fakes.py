@@ -1,4 +1,3 @@
-# tests/fakes.py
 from typing import Any
 
 from common.protocol.partial_results import from_bytes

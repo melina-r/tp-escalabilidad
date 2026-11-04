@@ -1,17 +1,19 @@
 import logging
+import os
 import signal
 import sys
 import threading
-from common import middleware
-import os
-from common.protocol import partial_results
 from zlib import crc32
 
-MOM_HOST = os.environ["MOM_HOST"]
-WORD_COUNTER_CONTROL_EXCHANGE = os.environ["WORD_COUNTER_CONTROL_EXCHANGE"]
-INPUT_QUEUE = os.environ["INPUT_QUEUE"]
-AGGREGATION_AMOUNT = int(os.environ["AGGREGATION_AMOUNT"])
-AGGREGATION_PREFIX = os.environ["AGGREGATION_PREFIX"]
+from common import middleware
+from common.protocol import partial_results
+
+MOM_HOST = os.getenv("MOM_HOST", "localhost")
+WORD_COUNTER_CONTROL_EXCHANGE = os.getenv("WORD_COUNTER_CONTROL_EXCHANGE", "control_ex")
+INPUT_QUEUE = os.getenv("INPUT_QUEUE", "words_queue")
+AGGREGATION_AMOUNT = int(os.getenv("AGGREGATION_AMOUNT", "2"))
+AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "count_aggregation")
+
 
 class WordCounter:
     def __init__(self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None):
@@ -29,7 +31,7 @@ class WordCounter:
             self.data_output_exchange = []
             for i in range(AGGREGATION_AMOUNT):
                 self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
-        
+
         self.amount_by_word = {}
 
 
@@ -50,7 +52,7 @@ class WordCounter:
             self.data_output_exchange[crc32(word.encode("utf-8")) % len(self.data_output_exchange)].send(
                 final_word_item.to_tlv()
             )
-        
+
         # After sending all client_id's data, delete it
         finished_keys = [k for k in self.amount_by_word if k[0] == client_id]
         for k in finished_keys:
@@ -66,7 +68,7 @@ class WordCounter:
                 self._process_eof(partial_results.EofResult(c_id))
                 self.flushed.add(c_id)
                 self.closing.remove(c_id)
-    
+
     def process_data_message(self, body, ack, nack):
         try:
             result = partial_results.from_bytes(body)
@@ -74,24 +76,24 @@ class WordCounter:
             logging.error(f"Error parsing message: {e}")
             nack()
             return
-        
+
         if isinstance(result, partial_results.EofResult):
             logging.info("Received EOF")
             self._process_eof(result)
             with self.lock:
                 self.flushed.add(result.client)
-            
+
             self.eof_publisher.send(result.to_tlv())
-            
+
         elif isinstance(result, partial_results.CleanedWords):
             logging.info("Received cleaned words")
             self._process_data(result)
-  
+
         else:
             logging.error(f"Unknown message type: {type(result)}")
             nack()
             return
-            
+
         self._drain_closing()
         ack()
 
@@ -102,14 +104,14 @@ class WordCounter:
             logging.error(f"Error parsing message: {e}")
             nack()
             return
-        
+
         with self.lock:
             if result.client not in self.flushed:
-                self.closing.add(result.client) 
+                self.closing.add(result.client)
                 self.input_queue.connection.add_callback_threadsafe(self._drain_closing)
-        
-        ack()  
-    
+
+        ack()
+
 
     def handle_sigterm(self, signum, frame):
         """Captura SIGTERM/SIGINT para un Graceful Quit."""

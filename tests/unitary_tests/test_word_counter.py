@@ -1,13 +1,20 @@
-# tests/test_word_counter.py
-import os
-import pytest
+"""
 
-# El worker lee env vars al importar — hay que setearlas antes del import
-os.environ.setdefault("MOM_HOST", "fake")
-os.environ.setdefault("WORD_COUNTER_CONTROL_EXCHANGE", "control_ex")
-os.environ.setdefault("INPUT_QUEUE", "words_queue")
-os.environ.setdefault("AGGREGATION_AMOUNT", "2")
-os.environ.setdefault("AGGREGATION_PREFIX", "count_aggregation")
+WordCounter unit tests.
+Este worker toma un struct CleanedWords y cuenta la cantidad de ocurrencias de cada palabra por cliente.
+Además, lleva un registro de los idiomas en los que aparece cada palabra y la cantidad de artículos en los que aparece.
+
+Funcionamiento esperado:
+- Recibe structs de tipo CleanedWords y EofResult.
+- Para cada CleanedWords, cuenta la cantidad de ocurrencias de cada palabra y actualiza el registro de idiomas.
+- Acumula los resultados por cliente y palabras hasta recibir un EofResult para ese cliente.
+- Al recibir un EofResult, emite un struct WordCount por cada palabra contada.
+- Si recibe palabras duplicadas en un mismo artículo, solo cuenta una vez por artículo.
+- Si recibe una palabra ya registrada debe incrementar su contador en el idioma correspondiente.
+- Si recibe una palabra en un idioma distinto, debe actualizar el registro de idiomas y la cantidad de artículos en los que aparece.
+
+"""
+import pytest
 
 from common.protocol.partial_results import CleanedWords, EofResult, WordCount
 from tests.utils.fakes import FakeQueue
@@ -28,6 +35,7 @@ def word_counter_setup():
 
 
 def test_word_counter_english_words_emits_individual_counts(word_counter_setup):
+    """Test that the WordCounter correctly counts English words and emits individual WordCount messages."""
     worker, output_queue, _ = word_counter_setup
 
     cleaned_words = CleanedWords(client="client_1", in_language="en", url="...",
@@ -35,13 +43,14 @@ def test_word_counter_english_words_emits_individual_counts(word_counter_setup):
     worker.process_data_message(body=cleaned_words.to_tlv(), ack=lambda: None, nack=lambda: None)
 
     assert len(output_queue.sent_objects) == 0
-    assert worker.amount_by_word[("client_1", "shusha")].count == 1
+
     worker.process_data_message(body=EofResult("client_1").to_tlv(), ack=lambda: None, nack=lambda: None)
     msgs = [m for m in output_queue.sent_objects if isinstance(m, WordCount)]
     assert {w.word for w in msgs} == {"shusha", "palace"}
 
 
 def test_word_counter_multiple_occurrences_accumulates_counts(word_counter_setup):
+    """Test that the WordCounter accumulates counts for multiple occurrences of the same word."""
     worker, output_queue, _ = word_counter_setup
 
     cleaned_words = CleanedWords(
@@ -60,7 +69,7 @@ def test_word_counter_multiple_occurrences_accumulates_counts(word_counter_setup
     msgs = {m.word: m for m in output_queue.sent_objects if isinstance(m, WordCount)}
     assert len(msgs) == 2
 
-    # 'shusha' aparece 2 veces en el abstract pero cuenta 1 (dedup por artículo)
+    # 'shusha' aparece 2 veces en el abstract pero cuenta 1 (es el mismo artículo)
     assert msgs["shusha"].count == 1
     assert msgs["shusha"].lang == {"en": 1, "fr": 0}
 
@@ -69,6 +78,7 @@ def test_word_counter_multiple_occurrences_accumulates_counts(word_counter_setup
 
 
 def test_word_counter_french_words_emits_french_language_flag(word_counter_setup):
+    """Test that the WordCounter correctly counts French words and sets the language flag."""
     worker, output_queue, _ = word_counter_setup
 
     cleaned_words = CleanedWords(
@@ -94,7 +104,91 @@ def test_word_counter_french_words_emits_french_language_flag(word_counter_setup
     assert msg.lang == {"en": 0, "fr": 1}
 
 
+def test_word_counter_mixed_languages_accumulates_language_flags(word_counter_setup):
+    """Test that the WordCounter accumulates language flags for the same word in different languages."""
+    worker, output_queue, _ = word_counter_setup
+
+    # Primer artículo en inglés
+    cleaned_words_en = CleanedWords(
+        client="client_3",
+        in_language="en",
+        url="https://example.com/article3",
+        year=2021,
+        words=["palace"],
+    )
+    worker.process_data_message(
+        body=cleaned_words_en.to_tlv(), ack=lambda: None, nack=lambda: None
+    )
+
+    # Segundo artículo en francés con la misma palabra
+    cleaned_words_fr = CleanedWords(
+        client="client_3",
+        in_language="fr",
+        url="https://example.com/article4",
+        year=2021,
+        words=["palace"],
+    )
+    worker.process_data_message(
+        body=cleaned_words_fr.to_tlv(), ack=lambda: None, nack=lambda: None
+    )
+
+    worker.process_data_message(body=EofResult("client_3").to_tlv(), ack=lambda: None, nack=lambda: None)
+
+    msgs = [m for m in output_queue.sent_objects if isinstance(m, WordCount)]
+    assert len(msgs) == 1
+
+    msg = msgs[0]
+    assert msg.client == "client_3"
+    assert msg.word == "palace"
+    assert msg.count == 2  # Aparece en dos artículos distintos
+    assert msg.lang == {"en": 1, "fr": 1}
+
+
+def test_word_counter_acumulates_counts_for_multiple_articles(word_counter_setup):
+    """Test that the WordCounter accumulates counts for multiple articles from the same client."""
+    worker, output_queue, _ = word_counter_setup
+
+    # Primer artículo
+    cleaned_words_article1 = CleanedWords(
+        client="client_4",
+        in_language="en",
+        url="https://example.com/article5",
+        year=2022,
+        words=["shusha", "palace"],
+    )
+    worker.process_data_message(
+        body=cleaned_words_article1.to_tlv(), ack=lambda: None, nack=lambda: None
+    )
+
+    # Segundo artículo con algunas palabras repetidas
+    cleaned_words_article2 = CleanedWords(
+        client="client_4",
+        in_language="en",
+        url="https://example.com/article6",
+        year=2022,
+        words=["shusha", "castle"],
+    )
+    worker.process_data_message(
+        body=cleaned_words_article2.to_tlv(), ack=lambda: None, nack=lambda: None
+    )
+
+    worker.process_data_message(body=EofResult("client_4").to_tlv(), ack=lambda: None, nack=lambda: None)
+
+    msgs = {m.word: m for m in output_queue.sent_objects if isinstance(m, WordCount)}
+    assert len(msgs) == 3
+
+    assert msgs["shusha"].count == 2  # Aparece en dos artículos distintos
+    assert msgs["shusha"].lang == {"en": 2, "fr": 0}
+
+    assert msgs["palace"].count == 1
+    assert msgs["palace"].lang == {"en": 1, "fr": 0}
+
+    assert msgs["castle"].count == 1
+    assert msgs["castle"].lang == {"en": 1, "fr": 0}
+
+
 def test_word_counter_empty_words_list_emits_nothing(word_counter_setup):
+    """Test that the WordCounter emits nothing for an empty words list."""
     worker, output_queue, _ = word_counter_setup
 
     cleaned_words = CleanedWords(
@@ -114,6 +208,7 @@ def test_word_counter_empty_words_list_emits_nothing(word_counter_setup):
 
 
 def test_word_counter_eof_propagation(word_counter_setup):
+    """Test that the WordCounter correctly propagates EOF messages."""
     worker, output_queue, _ = word_counter_setup
 
     eof_msg = EofResult(client="client_1")

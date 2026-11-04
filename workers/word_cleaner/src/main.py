@@ -1,18 +1,18 @@
 import logging
-import signal
-import sys
 import os
 import re
+import signal
+import sys
 
 from nltk.corpus import stopwords
 
 from common import middleware
 from common.protocol import partial_results
 
-MOM_HOST = os.environ["MOM_HOST"]
-INPUT_QUEUE = os.environ["INPUT_QUEUE"]
-OUTPUT_WORDS_QUEUE = os.environ["OUTPUT_WORDS_QUEUE"]
-OUTPUT_ARTICLES_QUEUE = os.environ["OUTPUT_ARTICLES_QUEUE"]
+MOM_HOST = os.getenv("MOM_HOST", "localhost")
+INPUT_QUEUE = os.getenv("INPUT_QUEUE", "cleaner_input_queue")
+OUTPUT_WORDS_QUEUE = os.getenv("OUTPUT_WORDS_QUEUE", "words_queue")
+OUTPUT_ARTICLES_QUEUE = os.getenv("OUTPUT_ARTICLES_QUEUE", "articles_queue")
 
 # From the notebook
 WORD_REGEX = r'\b\w+\b'

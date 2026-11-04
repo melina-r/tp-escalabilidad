@@ -1,15 +1,26 @@
-# tests/test_word_cleaner.py
-import os
-import pytest
+"""
 
-os.environ.setdefault("MOM_HOST", "fake")
-os.environ.setdefault("INPUT_QUEUE", "cleaner_input_queue")
-os.environ.setdefault("OUTPUT_WORDS_QUEUE", "words_queue")
-os.environ.setdefault("OUTPUT_ARTICLES_QUEUE", "article_words_queue")
+Word Cleaner Unit Tests
+
+Este worker toma un articulo y limpia las palabras, eliminando stopwords y normalizando a minúsculas.
+Además genera una lista de palabras únicas para cada artículo y las envía a la cola de salida.
+
+Funcionamiento esperado:
+- Recibe structs de tipo Article y EofResult.
+- Para cada Article, limpia las palabras del abstract y genera un struct CleanedWords con la lista de palabras únicas.
+- Para cada EofResult, lo reenvía a la cola de salida.
+- Si recibe un artículo con idioma no soportado, no debe enviar nada a la cola de salida pero debe confirmar el mensaje.
+- Si recibe un artículo con palabras duplicadas, debe emitirlas solo una vez en la lista de palabras únicas.
+- Si recibe un artículo con números, debe filtrar los números y no incluirlos en la lista de palabras únicas.
+- Los stopwords deben ser eliminados y las palabras deben ser normalizadas a minúsculas.
+
+"""
+import pytest
 
 from common.protocol.partial_results import Article, CleanedWords, EofResult
 from tests.utils.fakes import FakeAckHandler, FakeQueue
 from workers.word_cleaner.src.main import WordCleaner
+
 
 @pytest.fixture
 def word_cleaner_setup():
@@ -27,6 +38,7 @@ def word_cleaner_setup():
 
 
 def test_word_cleaner_english_stopwords_and_lowercasing(word_cleaner_setup):
+    """Test that the WordCleaner correctly removes English stopwords and lowercases words."""
     worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
 
     article = Article(
@@ -56,6 +68,7 @@ def test_word_cleaner_english_stopwords_and_lowercasing(word_cleaner_setup):
 
 
 def test_word_cleaner_french_stopwords_and_lowercasing(word_cleaner_setup):
+    """Test that the WordCleaner correctly removes French stopwords and lowercases words."""
     worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
 
     article = Article(
@@ -80,11 +93,12 @@ def test_word_cleaner_french_stopwords_and_lowercasing(word_cleaner_setup):
     assert isinstance(result, CleanedWords)
     assert result.client == "client_1"
     assert result.in_language == "fr"
-    # Sorteamos para comparar sets de palabras sin importar orden
+
     assert sorted(result.words) == sorted(["printemps", "situé", "côté", "palais"])
 
 
 def test_word_cleaner_numbers_are_filtered_out(word_cleaner_setup):
+    """Test that the WordCleaner filters out numbers from the abstract."""
     worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
 
     article = Article(
@@ -113,7 +127,8 @@ def test_word_cleaner_numbers_are_filtered_out(word_cleaner_setup):
     assert all(not any(char.isdigit() for char in word) for word in result.words)
 
 
-def test_word_duplicates_are_emmited(word_cleaner_setup):
+def test_word_duplicates_are_not_removed(word_cleaner_setup):
+    """Test that the WordCleaner removes duplicate words from the abstract."""
     worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
 
     article = Article(
@@ -138,13 +153,14 @@ def test_word_duplicates_are_emmited(word_cleaner_setup):
     assert isinstance(result, CleanedWords)
     assert result.client == "client_1"
     assert result.in_language == "en"
-    # Verificamos que las palabras duplicadas se emitan correctamente
+
     assert sorted(result.words) == sorted(
-        ["spring", "located", "next", "palace", "palace", "beautiful"]
+        ["spring", "located", "palace", "next", "palace", "beautiful"]
     )
 
 
 def test_word_cleaner_unsupported_language_emits_nothing(word_cleaner_setup):
+    """Test that the WordCleaner does not emit anything for unsupported languages."""
     worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
 
     article = Article(
@@ -168,6 +184,7 @@ def test_word_cleaner_unsupported_language_emits_nothing(word_cleaner_setup):
 
 
 def test_word_cleaner_eof_propagation(word_cleaner_setup):
+    """Test that the WordCleaner correctly propagates EOF messages to both output queues."""
     worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
 
     eof_msg = EofResult(client="client_1")

@@ -7,12 +7,12 @@ import os
 from common.protocol import partial_results
 from zlib import crc32
 
-MOM_HOST = os.environ["MOM_HOST"]
-ARTICLE_WC_CONTROL_EXCHANGE = os.environ["ARTICLE_WC_CONTROL_EXCHANGE"]
-INPUT_QUEUE = os.environ["INPUT_QUEUE"]
-AGGREGATION_AMOUNT = int(os.environ["AGGREGATION_AMOUNT"])
-AGGREGATION_PREFIX = os.environ["AGGREGATION_PREFIX"]
-BATCH_SIZE = int(os.environ["BATCH_SIZE"])
+MOM_HOST = os.getenv("MOM_HOST", "localhost")
+ARTICLE_WC_CONTROL_EXCHANGE = os.getenv("ARTICLE_WC_CONTROL_EXCHANGE", "control_ex")
+INPUT_QUEUE = os.getenv("INPUT_QUEUE", "article_words_queue")
+AGGREGATION_AMOUNT = int(os.getenv("AGGREGATION_AMOUNT", "2"))
+AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
+BATCH_SIZE = int(os.getenv("BATCH_SIZE", "3"))
 
 class ArticleWordCounter:
     def __init__(self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None):
@@ -63,7 +63,7 @@ class ArticleWordCounter:
                 self._process_eof(partial_results.EofResult(c_id))
                 self.flushed.add(c_id)
                 self.closing.remove(c_id)
-    
+
     def process_data_message(self, body, ack, nack):
         try:
             result = partial_results.from_bytes(body)
@@ -71,23 +71,23 @@ class ArticleWordCounter:
             logging.error(f"Error parsing message: {e}")
             nack()
             return
-        
+
         if isinstance(result, partial_results.EofResult):
             logging.info("Received EOF")
             self._process_eof(result)
             with self.lock:
                 self.flushed.add(result.client)
-            
+
             self.eof_publisher.send(result.to_tlv())
-            
+
         elif isinstance(result, partial_results.CleanedWords):
             self._process_data(result)
-  
+
         else:
             logging.error(f"Unknown message type: {type(result)}")
             nack()
             return
-            
+
         self._drain_closing()
         ack()
 
@@ -98,13 +98,13 @@ class ArticleWordCounter:
             logging.error(f"Error parsing message: {e}")
             nack()
             return
-        
+
         with self.lock:
             if result.client not in self.flushed:
-                self.closing.add(result.client) 
+                self.closing.add(result.client)
                 self.input_queue.connection.add_callback_threadsafe(self._drain_closing)
-        
-        ack()  
+
+        ack()
 
     def handle_sigterm(self, signum, frame):
         logging.info(f"[ARTICLE_WC] Señal {signum} recibida...")
