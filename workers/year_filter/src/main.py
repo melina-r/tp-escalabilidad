@@ -64,9 +64,12 @@ class YearFilter:
         if self.shutdown:
             return
         self.shutdown = True
-        self.input_queue.stop_consuming()
-        self.output_queue.close()
-        self.next_step_queue.close()
+        try:
+            self.input_queue.stop_consuming()
+        finally:
+            self.input_queue.close()
+            self.output_queue.close()
+            self.next_step_queue.close()
 
     def handle_sigterm(self, signum, frame):
         logging.info("Received SIGTERM signal")
@@ -77,6 +80,7 @@ def main():
     logging.basicConfig(level=logging.INFO)
     year_filter = YearFilter()
     signal.signal(signal.SIGTERM, year_filter.handle_sigterm)
+    signal.signal(signal.SIGINT, year_filter.handle_sigterm)
     try:
         year_filter.start()
     except KeyboardInterrupt:
