@@ -1,13 +1,15 @@
 import os
 import logging
 import csv
+import queue
 import socket
 import signal
+import threading
 from contextlib import ExitStack
 
 from common.protocol import external_protocol as ext
 
-INPUT_FILE = os.environ.get("INPUT_FILE", "/app/dataset/input.csv")
+INPUT_FILE = os.environ.get("INPUT_FILE", "/app/datasets/wikipedia_articles_small.csv")
 SERVER_HOST = os.environ.get("SERVER_HOST", "gateway")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
 
@@ -27,6 +29,9 @@ class Client:
     def __init__(self):
         self.closed = False
         self.server_socket = None
+        self._sender_error = None
+        self._receiver_error = None
+        self._ack_queue = queue.Queue()
         self._signal_handlers = {
             signal.SIGTERM: signal.signal(signal.SIGTERM, self.handle_signal),
             signal.SIGINT: signal.signal(signal.SIGINT, self.handle_signal),
@@ -60,51 +65,92 @@ class Client:
             signal.signal(signum, previous_handler)
         self._signal_handlers.clear()
 
-    def send_article_records(self, input_file):
+    def _sender(self, input_file, error_event):
         logging.info("Sending article records")
-        with open(input_file, newline="") as csvfile:
-            csv_reader = csv.DictReader(csvfile)
-            for row in csv_reader:
-                missing_columns = [column for column in ARTICLE_COLS if column not in row]
-                if missing_columns:
-                    raise ValueError(
-                        f"Input CSV is missing columns: {', '.join(missing_columns)}"
-                    )
-                fields = [row[c] for c in ARTICLE_COLS]
-                ext.send_msg(
-                    self.server_socket,
-                    ext.MsgType.ARTICLE,
-                    fields,
-                )
-                msg_type, _ = ext.recv_msg(self.server_socket)
-                if msg_type != ext.MsgType.ACK:
-                    raise TypeError("Expected an ACK message")
+        try:
+            with open(input_file) as csvfile:
+                csv_reader = csv.DictReader(csvfile)
+                for row in csv_reader:
+                    if error_event.is_set():
+                        return
+                    missing_columns = [
+                        column for column in ARTICLE_COLS if column not in row
+                    ]
+                    if missing_columns:
+                        raise ValueError(
+                            f"Input CSV is missing columns: {', '.join(missing_columns)}"
+                        )
+                    fields = [row[c] for c in ARTICLE_COLS]
+                    print(f"Sending article: {fields}")
+                    ext.send_msg(self.server_socket, ext.MsgType.ARTICLE, fields)
+                    msg_type, _ = self._ack_queue.get()
+                    if msg_type != ext.MsgType.ACK:
+                        raise TypeError("Expected an ACK message")
 
-        ext.send_msg(self.server_socket, ext.MsgType.END_OF_RECORDS)
-        msg_type, _ = ext.recv_msg(self.server_socket)
-        if msg_type != ext.MsgType.ACK:
-            raise TypeError("Expected an ACK message")
+            ext.send_msg(self.server_socket, ext.MsgType.END_OF_RECORDS)
+            msg_type, _ = self._ack_queue.get()
+            if msg_type != ext.MsgType.ACK:
+                raise TypeError("Expected an ACK message")
+        except Exception as e:
+            error_event.set()
+            self._sender_error = e
 
-    def recv_results(self):
+    def _receiver(self, error_event):
         logging.info("Receiving results")
-        with ExitStack() as stack:
-            writers = {}
-            for query_id, (path, header) in OUTPUTS.items():
-                csvfile = stack.enter_context(open(path, "w", newline=""))
-                writer = csv.writer(csvfile, delimiter=",", quotechar='"')
-                writer.writerow(header)
-                writers[query_id] = writer
+        try:
+            with ExitStack() as stack:
+                writers = {}
+                for query_id, (path, header) in OUTPUTS.items():
+                    csvfile = stack.enter_context(open(path, "w", newline=""))
+                    writer = csv.writer(csvfile, delimiter=",", quotechar='"')
+                    writer.writerow(header)
+                    writers[query_id] = writer
 
-            while True:
-                msg_type, body = ext.recv_msg(self.server_socket)
-                if msg_type == ext.MsgType.END_OF_RECORDS:
-                    return
-                if msg_type != ext.MsgType.RESULT:
-                    raise TypeError("Expected a RESULT message")
-                query_id, fields = body
-                if query_id not in writers:
-                    raise ValueError(f"Unknown query ID: {query_id}")
-                writers[query_id].writerow(fields)
+                while not error_event.is_set():
+                    msg_type, body = ext.recv_msg(self.server_socket)
+
+                    if msg_type == ext.MsgType.ACK:
+                        print("Received ACK from server")
+                        self._ack_queue.put((msg_type, body))
+                        continue
+
+                    if msg_type == ext.MsgType.END_OF_RECORDS:
+                        print("Received END_OF_RECORDS from server")
+                        return
+
+                    if msg_type != ext.MsgType.RESULT:
+                        raise TypeError("Expected a RESULT message")
+
+                    query_id, fields = body
+                    if query_id not in writers:
+                        raise ValueError(f"Unknown query ID: {query_id}")
+                    print(f"Received result for query {query_id}: {fields}")
+                    writers[query_id].writerow(fields)
+        except Exception as e:
+            error_event.set()
+            self._receiver_error = e
+
+    def run(self, input_file):
+        error_event = threading.Event()
+        sender_thread = threading.Thread(
+            target=self._sender,
+            args=(input_file, error_event),
+            daemon=True,
+        )
+        receiver_thread = threading.Thread(
+            target=self._receiver,
+            args=(error_event,),
+            daemon=True,
+        )
+        sender_thread.start()
+        receiver_thread.start()
+        sender_thread.join()
+        receiver_thread.join()
+
+        if self._sender_error is not None:
+            raise self._sender_error
+        if self._receiver_error is not None:
+            raise self._receiver_error
 
 
 def main() -> int:
@@ -113,8 +159,7 @@ def main() -> int:
 
     try:
         client.connect(SERVER_HOST, SERVER_PORT)
-        client.send_article_records(INPUT_FILE)
-        client.recv_results()
+        client.run(INPUT_FILE)
     except socket.error:
         if not client.closed:
             logging.error("The connection with the server was lost")

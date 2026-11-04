@@ -4,14 +4,15 @@ services:
     container_name: rabbitmq
     ports:
       - "5672:5672"   # Puerto AMQP
-      - "15672:15672" # Dashboard de administración
+      - "15672:15672" # Dashboard de administración[cite: 1]
     networks:
       - wikipedia_network
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_port_connectivity"]
       interval: 5s
       timeout: 10s
-      retries: 5
+      retries: 10
+      start_period: 10s
 
   gateway:
     build:

@@ -118,7 +118,8 @@ def handle_signal(signum, frame, server_socket, client_socket, shutdown_event):
 
 def main(): # TODO: check si está bien no usar pool
     logging.basicConfig(level=logging.INFO)
-    shutdown_event = multiprocessing.Event()
+    manager = multiprocessing.Manager()
+    shutdown_event = manager.Event()
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
         server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -152,7 +153,7 @@ def main(): # TODO: check si está bien no usar pool
             request_task.get()
             response_task.get()
         finally:
-            shutdown_event.set()
+            manager.shutdown()
             if client_socket is not None:
                 try:
                     client_socket.shutdown(socket.SHUT_RDWR)
