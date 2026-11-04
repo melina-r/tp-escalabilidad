@@ -55,6 +55,9 @@ def handle_client_response(client_socket, handler, shutdown_event):
     def consume_result(message, ack, nack):
         nonlocal eof_count
         try:
+            if not handler.matches_client_id(message):
+                ack()
+                return
             query_id, fields, is_eof = handler.process_pipeline_message(message)
             if is_eof:
                 eof_count += 1
