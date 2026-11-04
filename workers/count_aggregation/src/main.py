@@ -20,11 +20,11 @@ def main():
     signal.signal(signal.SIGTERM, handle_sigterm)
     signal.signal(signal.SIGINT, handle_sigterm)
 
-    while running:
-        time.sleep(1)
-
-    logging.info("[COUNT_AGG] Proceso finalizado.")
-    sys.exit(0)
+    try:
+        while running:
+            time.sleep(1)
+    finally:
+        logging.info("[COUNT_AGG] Proceso finalizado.")
     return 0
 
 
