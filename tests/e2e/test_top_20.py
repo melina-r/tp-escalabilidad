@@ -24,7 +24,7 @@ from common.protocol import external_protocol as ext
 
 def test_top_20():
     common_words = [f"word{i}" for i in range(1, 22)]
-    abstracts = ["".join(common_words[:i]) for i in range(21)]
+    abstracts = [" ".join(common_words[:i]) for i in range(21)]
     articles = [
         [abstracts[i], "2019-01-01", "2020-06-11 11:02:31", "en", f"Article {i}", f"https://example.com/article{i}"]
         for i in range(21)

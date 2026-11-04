@@ -44,7 +44,8 @@ class YearFilter:
             year = int(article.date_modified.split("-", 1)[0])
         except (AttributeError, ValueError):
             logging.error("Invalid date_modified in article: %r", article.date_modified)
-            nack()
+            # Skip this article and continue processing, no requeue
+            ack()
             return
 
         if year <= 2020 and article.in_language == "en":
