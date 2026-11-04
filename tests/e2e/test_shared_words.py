@@ -48,15 +48,9 @@ def test_shared_words():
         for article in articles:
             ext.send_msg(client, ext.MsgType.ARTICLE, article)
 
-            message_type, body = ext.recv_msg(client)
-            assert message_type == ext.MsgType.ACK
-            assert body is None
-
         ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
 
-        message_type, body = ext.recv_msg(client)
-        assert message_type == ext.MsgType.ACK
-        assert body is None
+        ack_msg = []
 
         while True:
             message_type, body = ext.recv_msg(client)
@@ -64,10 +58,15 @@ def test_shared_words():
             if message_type == ext.MsgType.END_OF_RECORDS:
                 break
 
+            if message_type == ext.MsgType.ACK:
+                ack_msg.append((message_type, body))
+                continue
+
             assert message_type == ext.MsgType.RESULT
 
             query_id, fields = body
             if query_id == 3:
                 results.append(fields[0])
 
-    assert set(results) == {"hotel"}
+    assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
+    assert results == ["hotel"]

@@ -12,7 +12,6 @@ services:
       - OUTPUT_FILE=/output/output.csv
       - PYTHONUNBUFFERED=1
     volumes:
-      - ../dataset:/app/dataset:ro
       - ../output:/output
     networks:
       - wikipedia_network

@@ -11,27 +11,23 @@ El flujo esperado es:
 5. El worker CountAggregation acumula la cantidad de apariciones por palabra y por idioma. Al recibir un EofResult de cada WordCounter, emite un struct WordCount por cada palabra contada al worker Join.
 6. El worker Join recibe los WordCount de CountAggregation y genera un struct Top20 con las 20 palabras más utilizadas. Luego, envía este struct al gateway.
 
+Como ejecutar el test:
+docker compose up -d --build
+python -m pytest tests/e2e/test_top_20.py -v
+docker compose down
 """
 
 import socket
 
 from common.protocol import external_protocol as ext
-from common.protocol.partial_results import Article
 
 
 def test_top_20():
     common_words = [f"word{i}" for i in range(1, 22)]
     abstracts = ["".join(common_words[:i]) for i in range(21)]
     articles = [
-        Article(
-            client=f"client_1",
-            abstract=abstracts[i],
-            date_created="2019-01-01",
-            date_modified="2020-06-11 11:02:31",
-            in_language="en",
-            name=f"Article {i}",
-            url=f"https://example.com/article{i}",
-        ) for i in range(21)
+        [abstracts[i], "2019-01-01", "2020-06-11 11:02:31", "en", f"Article {i}", f"https://example.com/article{i}"]
+        for i in range(21)
     ]
 
     results = []
@@ -40,15 +36,9 @@ def test_top_20():
         for article in articles:
             ext.send_msg(client, ext.MsgType.ARTICLE, article)
 
-            message_type, body = ext.recv_msg(client)
-            assert message_type == ext.MsgType.ACK
-            assert body is None
-
         ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
 
-        message_type, body = ext.recv_msg(client)
-        assert message_type == ext.MsgType.ACK
-        assert body is None
+        ack_msg = []
 
         while True:
             message_type, body = ext.recv_msg(client)
@@ -56,12 +46,17 @@ def test_top_20():
             if message_type == ext.MsgType.END_OF_RECORDS:
                 break
 
+            if message_type == ext.MsgType.ACK:
+                ack_msg.append((message_type, body))
+                continue
+
             assert message_type == ext.MsgType.RESULT
 
             query_id, fields = body
             if query_id == 4:
                 results.append((fields[0], int(fields[1])))
 
+    assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
     assert len(results) == 20
     assert results[0][0] == "word1"
     assert results[0][1] == 21

@@ -46,7 +46,7 @@ class Client:
         self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             self.server_socket.connect((server_host, server_port))
-        except Exception:
+        except Exception as e:
             self.disconnect()
             raise
 
@@ -81,7 +81,6 @@ class Client:
                             f"Input CSV is missing columns: {', '.join(missing_columns)}"
                         )
                     fields = [row[c] for c in ARTICLE_COLS]
-                    print(f"Sending article: {fields}")
                     ext.send_msg(self.server_socket, ext.MsgType.ARTICLE, fields)
                     msg_type, _ = self._ack_queue.get()
                     if msg_type != ext.MsgType.ACK:
@@ -110,12 +109,10 @@ class Client:
                     msg_type, body = ext.recv_msg(self.server_socket)
 
                     if msg_type == ext.MsgType.ACK:
-                        print("Received ACK from server")
                         self._ack_queue.put((msg_type, body))
                         continue
 
                     if msg_type == ext.MsgType.END_OF_RECORDS:
-                        print("Received END_OF_RECORDS from server")
                         return
 
                     if msg_type != ext.MsgType.RESULT:
@@ -124,11 +121,11 @@ class Client:
                     query_id, fields = body
                     if query_id not in writers:
                         raise ValueError(f"Unknown query ID: {query_id}")
-                    print(f"Received result for query {query_id}: {fields}")
                     writers[query_id].writerow(fields)
         except Exception as e:
             error_event.set()
             self._receiver_error = e
+            logging.exception("Error receiving results from server")
 
     def run(self, input_file):
         error_event = threading.Event()
