@@ -25,6 +25,7 @@ class Join:
         self.shutdown = False
         self.eof_by_client = {}  # Diccionario para rastrear EOF por cliente
         self.words_by_client = {}  # Diccionario para almacenar palabras por cliente
+        self.flushed_clients = set()  # Conjunto para rastrear clientes ya enviados
 
     def process_data_message(self, body, ack, nack):
         # message -> WordCount {client: str, word: str, count: int, lang: dict[str, int]}
@@ -53,6 +54,10 @@ class Join:
         client_id = word_count.client
         word = word_count.word
 
+        if client_id in self.flushed_clients:
+            ack()
+            return
+
         if client_id not in self.words_by_client:
             self.words_by_client[client_id] = {word: word_count}
         elif word not in self.words_by_client[client_id]:
@@ -60,7 +65,7 @@ class Join:
         else:
             existing_word_count = self.words_by_client[client_id][word]
             self.words_by_client[client_id][word] = existing_word_count + word_count
-
+        
         ack()
 
     def process_eof_message(self, message, ack, nack):
@@ -73,13 +78,14 @@ class Join:
 
         ack()
         client_id = eof_result.client
+        if client_id in self.flushed_clients:
+            return
         self.eof_by_client[client_id] = self.eof_by_client.get(client_id, 0) + 1
         if self.eof_by_client[client_id] < UPSTREAM_AMOUNT:
             return
         # join/main.py — antes de mandar los resultados (línea ~77 después del barrier):
         logging.info(f"[JOIN] flushing {len(self.words_by_client.get(client_id, {}))} words for client {client_id}")
         words = self.words_by_client.get(client_id, {})
-        logging.info(f"[JOIN] flush for {client_id}: {[w.word for w in top_20_words]}")
         # Consulta 3: Palabras compartidas por ambos idiomas
         shared_words = [
             word_count
@@ -91,7 +97,7 @@ class Join:
         top_20_words = sorted(
             words.values(), key=lambda wc: wc.count, reverse=True
         )[:20]
-
+        logging.info(f"[JOIN] flush for {client_id}: {[w.word for w in top_20_words]}")
         # Enviar resultados al output_queue
         for word_count in shared_words:
             self.output_queue.send(SharedWord(word_count.client, word_count.word).to_tlv())
@@ -102,6 +108,7 @@ class Join:
         self.output_queue.send(eof_result.to_tlv())
         del self.words_by_client[client_id]
         del self.eof_by_client[client_id]
+        self.flushed_clients.add(client_id)
 
     def start(self):
         def callback(message, ack, nack):
