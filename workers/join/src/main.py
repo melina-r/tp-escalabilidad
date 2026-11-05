@@ -2,11 +2,16 @@ import logging
 import os
 import signal
 import sys
-import time
 
 from common.middleware.middleware_rabbitmq import MessageMiddlewareQueueRabbitMQ
-from common.protocol.internal_protocol import TypeResult
-from common.protocol.partial_results import EofResult, SharedWord, Top20, WordCount
+from common.protocol.partial_results import (
+    BatchResult,
+    EofResult,
+    SharedWord,
+    Top20,
+    WordCount,
+    from_bytes,
+)
 
 running = True
 
@@ -28,36 +33,38 @@ class Join:
         self.flushed_clients = set()  # Conjunto para rastrear clientes ya enviados
 
     def process_data_message(self, body, ack, nack):
-        # message -> WordCount {client: str, word: str, count: int, lang: dict[str, int]}
         try:
-            result_type = TypeResult.from_bytes(body[:1])
-        except ValueError as e:
-            logging.error(f"[JOIN] Tipo de mensaje inválido: {e}")
+            result = from_bytes(body)
+        except ValueError as error:
+            logging.error(f"[JOIN] Tipo de mensaje inválido: {error}")
             nack()
             return
 
-        if result_type == TypeResult.EOF:
+        if isinstance(result, EofResult):
             self.process_eof_message(body, ack, nack)
             return
-        if result_type != TypeResult.WORD_COUNT:
-            logging.error(f"[JOIN] Tipo de mensaje inesperado: {result_type}")
+        if isinstance(result, BatchResult):
+            if not all(isinstance(item, WordCount) for item in result.results):
+                logging.error("[JOIN] Batch contains a non-WordCount result")
+                nack()
+                return
+            word_counts = result.results
+        elif isinstance(result, WordCount):
+            word_counts = [result]
+        else:
+            logging.error("[JOIN] Tipo de mensaje inesperado: %s", type(result).__name__)
             nack()
             return
 
-        try:
-            word_count = WordCount.from_bytes(body)
-        except Exception as e:
-            logging.error(f"[JOIN] Error al procesar el mensaje: {e}")
-            nack()
-            return
+        for word_count in word_counts:
+            self._process_word_count(word_count)
+        ack()
 
+    def _process_word_count(self, word_count):
         client_id = word_count.client
         word = word_count.word
-
         if client_id in self.flushed_clients:
-            ack()
             return
-
         if client_id not in self.words_by_client:
             self.words_by_client[client_id] = {word: word_count}
         elif word not in self.words_by_client[client_id]:
@@ -65,8 +72,6 @@ class Join:
         else:
             existing_word_count = self.words_by_client[client_id][word]
             self.words_by_client[client_id][word] = existing_word_count + word_count
-        
-        ack()
 
     def process_eof_message(self, message, ack, nack):
         try:
@@ -111,23 +116,7 @@ class Join:
         self.flushed_clients.add(client_id)
 
     def start(self):
-        def callback(message, ack, nack):
-            try:
-                result_type = TypeResult.from_bytes(message[:1])
-            except ValueError as e:
-                logging.error(f"[JOIN] Tipo de mensaje inválido: {e}")
-                nack()
-                return
-
-            if result_type == TypeResult.EOF:
-                self.process_eof_message(message, ack, nack)
-            elif result_type == TypeResult.WORD_COUNT:
-                self.process_data_message(message, ack, nack)
-            else:
-                logging.error(f"[JOIN] Tipo de mensaje desconocido: {result_type}")
-                nack()
-
-        self.input_queue.start_consuming(callback)
+        self.input_queue.start_consuming(self.process_data_message)
 
     def stop(self):
         if self.shutdown:

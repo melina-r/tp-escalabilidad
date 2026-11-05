@@ -10,6 +10,7 @@ from contextlib import ExitStack
 from common.protocol import external_protocol as ext
 
 INPUT_FILE = os.environ.get("INPUT_FILE", "/app/datasets/wikipedia_articles_small.csv")
+OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "/output")
 SERVER_HOST = os.environ.get("SERVER_HOST", "gateway")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
 
@@ -17,10 +18,10 @@ SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
 # TODO: ajustar a las columnas reales del dataset.
 ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
 OUTPUTS = {
-    1: ("/output/urls_before_2020_en.csv", ["url", "date_modified"]),
-    3: ("/output/shared_words.csv", ["word"]),
-    4: ("/output/top_words.csv", ["word", "count"]),
-    5: ("/output/long_articles.csv", ["url", "word_count"]),
+    1: ("urls_before_2020_en.csv", ["url", "date_modified"]),
+    3: ("shared_words.csv", ["word"]),
+    4: ("top_words.csv", ["word", "count"]),
+    5: ("long_articles.csv", ["url", "word_count"]),
 }
 
 
@@ -97,10 +98,14 @@ class Client:
     def _receiver(self, error_event):
         logging.info("Receiving results")
         try:
+            os.makedirs(OUTPUT_DIR, exist_ok=True)
             with ExitStack() as stack:
                 writers = {}
-                for query_id, (path, header) in OUTPUTS.items():
-                    csvfile = stack.enter_context(open(path, "w", newline=""))
+                for query_id, (filename, header) in OUTPUTS.items():
+                    path = os.path.join(OUTPUT_DIR, filename)
+                    csvfile = stack.enter_context(
+                        open(path, "w", newline="", encoding="utf-8")
+                    )
                     writer = csv.writer(csvfile, delimiter=",", quotechar='"')
                     writer.writerow(header)
                     writers[query_id] = writer
@@ -119,6 +124,7 @@ class Client:
                         raise TypeError("Expected a RESULT message")
 
                     query_id, fields = body
+                    logging.info("Received result: %s", query_id)
                     if query_id not in writers:
                         raise ValueError(f"Unknown query ID: {query_id}")
                     writers[query_id].writerow(fields)

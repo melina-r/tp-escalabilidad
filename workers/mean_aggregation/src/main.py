@@ -55,7 +55,17 @@ class MeanAggregation:
             nack()
             return
 
-        if isinstance(result, partial_results.ArticleWordCount):
+        if isinstance(result, partial_results.BatchResult):
+            if not all(
+                isinstance(item, partial_results.ArticleWordCount)
+                for item in result.results
+            ):
+                logging.error("Batch contains a non-ArticleWordCount result")
+                nack()
+                return
+            for item in result.results:
+                self._process_data(item)
+        elif isinstance(result, partial_results.ArticleWordCount):
             self._process_data(result)
         elif isinstance(result, partial_results.EofResult):
             self._process_eof(result.client)

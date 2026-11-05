@@ -12,20 +12,22 @@ Funcionamiento esperado:
 - Al recibir un EofResult, verifica si ya recibió un Eof de todos los upstreams. Si es así, calcula el promedio de palabras por artículo para los artículos hasta 2020 y emite un struct LongArticle por cada artículo con año mayor a 2020 que supere el promedio.
 
 """
-import os
-
 import pytest
 
-from common.protocol.partial_results import ArticleWordCount, EofResult, LongArticle
+from common.protocol.partial_results import (
+    ArticleWordCount,
+    BatchResult,
+    EofResult,
+    LongArticle,
+)
 from tests.utils.fakes import FakeAckHandler, FakeQueue
 from workers.mean_aggregation.src.main import MeanAggregation
 
-os.environ["UPSTREAM_AMOUNT"] = "2"
-
 
 @pytest.fixture
-def mean_aggregation_setup():
+def mean_aggregation_setup(monkeypatch):
     """Fixture que crea las colas fake y la instancia de MeanAggregation."""
+    monkeypatch.setattr("workers.mean_aggregation.src.main.UPSTREAM_AMOUNT", 2)
     word_counter_queue = FakeQueue()
     article_word_counter_queue = FakeQueue()
     ack_handler = FakeAckHandler()
@@ -53,12 +55,9 @@ def test_mean_aggregation_accumulates_counts(mean_aggregation_setup):
 
     # Process ArticleWordCount messages
     worker.process_message(
-        body=article_word_count_1.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack,
-    )
-    worker.process_message(
-        body=article_word_count_2.to_tlv(),
+        body=BatchResult(
+            "client_1", [article_word_count_1, article_word_count_2]
+        ).to_tlv(),
         ack=ack_handler.ack,
         nack=ack_handler.nack,
     )
@@ -181,5 +180,3 @@ def test_mean_aggregation_without_articles_before_2020(mean_aggregation_setup):
     # Check that the output queue has no LongArticle messages since there are no articles before 2020
     long_articles = [m for m in worker.output_queue.sent_objects if isinstance(m, LongArticle)]
     assert len(long_articles) == 0
-
-

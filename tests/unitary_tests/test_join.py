@@ -1,14 +1,21 @@
 # tests/test_join.py
 import pytest
 
-from common.protocol.partial_results import EofResult, SharedWord, Top20, WordCount
+from common.protocol.partial_results import (
+    BatchResult,
+    EofResult,
+    SharedWord,
+    Top20,
+    WordCount,
+)
 from tests.utils.fakes import FakeAckHandler, FakeQueue
 from workers.join.src.main import Join
 
 
 @pytest.fixture
-def join_setup():
+def join_setup(monkeypatch):
     """Fixture que inicializa el worker Join con su cola fake y handler de ACK."""
+    monkeypatch.setattr("workers.join.src.main.UPSTREAM_AMOUNT", 1)
     results_queue = FakeQueue()
     ack_handler = FakeAckHandler()
     worker = Join(output_queue=results_queue)
@@ -47,8 +54,11 @@ def test_join_q3_shared_words_filter_on_eof(join_setup):
         client="client_1", word="croissant", count=5, lang={"en": 0, "fr": 5}
     )
 
-    for msg in [msg_hotel, msg_apple, msg_croissant]:
-        worker.process_data_message(msg.to_tlv(), ack=lambda: None, nack=lambda: None)
+    worker.process_data_message(
+        BatchResult("client_1", [msg_hotel, msg_apple, msg_croissant]).to_tlv(),
+        ack=lambda: None,
+        nack=lambda: None,
+    )
 
     # Enviar EOF para activar la emisión de resultados
     eof = EofResult(client="client_1")

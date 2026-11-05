@@ -49,24 +49,57 @@ python -m pytest tests -v       # -v para ver los detalles
 docker compose down
 ```
 
-## Escalar YearFilter y WordCleaner
+## Generar referencias y verificar un dataset
 
-La cantidad de réplicas se configura de forma independiente mediante
-`YEAR_FILTER_REPLICAS` y `WORD_CLEANER_REPLICAS` (ambas valen `1` por defecto).
-Por ejemplo, crear o editar el archivo `.env` junto a `docker-compose.yaml`:
-
-```dotenv
-YEAR_FILTER_REPLICAS=3
-WORD_CLEANER_REPLICAS=2
-```
+Generá primero los CSV de referencia a partir del dataset. Los archivos se
+guardan localmente en `verify/expected_outputs/<nombre_del_dataset>/` y están
+excluidos de Git para no subir resultados grandes.
 
 ```bash
-docker compose up --build -d
+python verify/generate_expected_outputs.py datasets/wikipedia_articles_small.csv
 ```
 
-El gateway distribuye un EOF por cada réplica de `YearFilter` y espera sus
-resultados antes de cerrar la respuesta del cliente. Las réplicas de ambos
-workers coordinan la finalización por cliente mediante exchanges de control;
-una única réplica de `WordCleaner` propaga el EOF final por cada cola downstream.
-Los valores configurados deben coincidir con las réplicas iniciadas; si alguna
-falta, la barrera de EOF no se completa.
+Después, construí y levantá los servicios, ejecutá el cliente con ese dataset y
+compará sus cuatro salidas con las referencias. El orden de las filas no afecta
+la comparación.
+
+```bash
+python verify/run_dataset.py wikipedia_articles_small.csv
+```
+
+El argumento del generador puede ser cualquier archivo CSV con las columnas
+`abstract`, `date_modified`, `in_language` y `url`; por ejemplo:
+`python verify/generate_expected_outputs.py datasets/wikipedia_articles_big.csv`.
+También se puede elegir otro directorio de salida con `--output-dir`.
+Para contar palabras se usa la limpieza del worker: minúsculas, stopwords en
+inglés y francés, exclusión de números y palabras únicas por abstract. El año
+se obtiene de `date_modified`, como en el pipeline. Para ejecutar el generador
+fuera de Docker, instalá sus dependencias y el corpus de stopwords de NLTK:
+
+```bash
+python -m pip install -r workers/requirements.txt
+python -m nltk.downloader stopwords
+```
+
+El stack principal queda levantado al terminar la verificación.
+
+## Batches entre workers
+
+Estos enlaces publican resultados de datos agrupados en un único mensaje de
+RabbitMQ: `YearFilter -> Gateway`, `WordCounter -> CountAggregation`,
+`CountAggregation -> Join` y `ArticleWordCounter -> MeanAggregation`.
+El tamaño se configura por flujo mediante `YEAR_FILTER_BATCH_SIZE`,
+`WORD_COUNTER_BATCH_SIZE`, `COUNT_AGGREGATION_BATCH_SIZE` y
+`ARTICLE_WORD_COUNTER_BATCH_SIZE`; todos tienen default `100`. Al completar
+un cliente se publica cualquier batch parcial antes del EOF, que sigue siendo
+un mensaje individual. Los consumidores también aceptan resultados individuales
+para conservar compatibilidad con mensajes existentes. Los tamaños deben ser
+mayores que cero. Se pueden definir en un
+archivo `.env` junto a `docker-compose.yaml`, por ejemplo:
+
+```dotenv
+YEAR_FILTER_BATCH_SIZE=100
+WORD_COUNTER_BATCH_SIZE=100
+COUNT_AGGREGATION_BATCH_SIZE=100
+ARTICLE_WORD_COUNTER_BATCH_SIZE=100
+```

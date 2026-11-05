@@ -224,3 +224,7 @@ pdf-forge-exports/
 
 # Test files (scripts de prueba manuales en la raíz)
 /test_*.py
+
+# CSV de referencia generados localmente para validar datasets
+/verify/expected_outputs/
+datasets/*.csv

@@ -16,9 +16,17 @@ Funcionamiento esperado:
 """
 import pytest
 
-from common.protocol.partial_results import CleanedWords, EofResult, WordCount
+from common.protocol.partial_results import BatchResult, CleanedWords, EofResult, WordCount
 from tests.utils.fakes import FakeQueue
 from workers.word_counter.src.main import WordCounter
+
+
+def sent_word_counts(output_queue):
+    results = []
+    for message in output_queue.sent_objects:
+        items = message.results if isinstance(message, BatchResult) else [message]
+        results.extend(item for item in items if isinstance(item, WordCount))
+    return results
 
 
 @pytest.fixture
@@ -45,7 +53,7 @@ def test_word_counter_english_words_emits_individual_counts(word_counter_setup):
     assert len(output_queue.sent_objects) == 0
 
     worker.process_data_message(body=EofResult("client_1").to_tlv(), ack=lambda: None, nack=lambda: None)
-    msgs = [m for m in output_queue.sent_objects if isinstance(m, WordCount)]
+    msgs = sent_word_counts(output_queue)
     assert {w.word for w in msgs} == {"shusha", "palace"}
 
 
@@ -66,7 +74,7 @@ def test_word_counter_multiple_occurrences_accumulates_counts(word_counter_setup
     )
     worker.process_data_message(body=EofResult("client_1").to_tlv(), ack=lambda: None, nack=lambda: None)
 
-    msgs = {m.word: m for m in output_queue.sent_objects if isinstance(m, WordCount)}
+    msgs = {m.word: m for m in sent_word_counts(output_queue)}
     assert len(msgs) == 2
 
     # 'shusha' aparece 2 veces en el abstract pero cuenta 1 (es el mismo artículo)
@@ -94,7 +102,7 @@ def test_word_counter_french_words_emits_french_language_flag(word_counter_setup
     )
     worker.process_data_message(body=EofResult("client_2").to_tlv(), ack=lambda: None, nack=lambda: None)
 
-    msgs = [m for m in output_queue.sent_objects if isinstance(m, WordCount)]
+    msgs = sent_word_counts(output_queue)
     assert len(msgs) == 1
 
     msg = msgs[0]
@@ -134,7 +142,7 @@ def test_word_counter_mixed_languages_accumulates_language_flags(word_counter_se
 
     worker.process_data_message(body=EofResult("client_3").to_tlv(), ack=lambda: None, nack=lambda: None)
 
-    msgs = [m for m in output_queue.sent_objects if isinstance(m, WordCount)]
+    msgs = sent_word_counts(output_queue)
     assert len(msgs) == 1
 
     msg = msgs[0]
@@ -174,7 +182,7 @@ def test_word_counter_acumulates_counts_for_multiple_articles(word_counter_setup
 
     worker.process_data_message(body=EofResult("client_4").to_tlv(), ack=lambda: None, nack=lambda: None)
 
-    msgs = {m.word: m for m in output_queue.sent_objects if isinstance(m, WordCount)}
+    msgs = {m.word: m for m in sent_word_counts(output_queue)}
     assert len(msgs) == 3
 
     assert msgs["shusha"].count == 2  # Aparece en dos artículos distintos
@@ -204,7 +212,7 @@ def test_word_counter_empty_words_list_emits_nothing(word_counter_setup):
     )
     worker.process_data_message(body=EofResult("client_1").to_tlv(), ack=lambda: None, nack=lambda: None)
 
-    assert not any(isinstance(m, WordCount) for m in output_queue.sent_objects)
+    assert sent_word_counts(output_queue) == []
 
 
 def test_word_counter_eof_propagation(word_counter_setup):
@@ -220,3 +228,26 @@ def test_word_counter_eof_propagation(word_counter_setup):
     assert len(output_queue.sent_objects) == 1
     assert isinstance(output_queue.sent_objects[0], EofResult)
     assert output_queue.sent_objects[0].client == "client_1"
+
+
+def test_word_counter_emits_data_batches_before_eof(word_counter_setup, monkeypatch):
+    monkeypatch.setattr("workers.word_counter.src.main.BATCH_SIZE", 1)
+    worker, output_queue, _ = word_counter_setup
+    cleaned = CleanedWords(
+        client="client_1",
+        in_language="en",
+        url="...",
+        year=2019,
+        words=["one", "two"],
+    )
+    worker.process_data_message(cleaned.to_tlv(), lambda: None, lambda: None)
+    worker.process_data_message(
+        EofResult("client_1").to_tlv(), lambda: None, lambda: None
+    )
+
+    messages = output_queue.sent_objects
+    batches = [message for message in messages if isinstance(message, BatchResult)]
+    assert len(batches) == 2
+    assert all(len(batch.results) == 1 for batch in batches)
+    assert all(isinstance(item, WordCount) for batch in batches for item in batch.results)
+    assert isinstance(messages[-1], EofResult)

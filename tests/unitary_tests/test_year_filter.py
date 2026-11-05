@@ -11,7 +11,7 @@ Funcionamiento esperado:
 - Recibe structs de tipo Article y EofResult y los reenvia tal cual.
 - Si recibe un archivo con año <= 2020 debe enviar a la cola de salida un struct Before2020En con url y fecha de modificación.
 - Si recibe un archivo con año > 2020 o idioma distinto de inglés, no debe enviar nada a la cola de salida.
-- Debe enviar los resultados a la salida apenas termina de procesarlos, no espera un EOF.
+- Agrupa los resultados de Gateway hasta el límite del batch y vacía el remanente antes del EOF.
 
 """
 
@@ -20,6 +20,7 @@ from utils.fakes import FakeAckHandler, FakeQueue
 
 from common.protocol.partial_results import (
     Article,
+    BatchResult,
     Before2020En,
     EofResult,
 )
@@ -30,6 +31,8 @@ def build_year_filter():
     year_filter = YearFilter.__new__(YearFilter)
     year_filter.output_queue = FakeQueue()
     year_filter.next_step_queue = FakeQueue()
+    year_filter.control_output_exchange = FakeQueue()
+    year_filter.output_batches = {}
     return year_filter
 
 
@@ -60,10 +63,58 @@ def test_english_article_until_2020_is_emitted_to_both_queues(date_modified):
         ack_handler.nack,
     )
 
-    assert len(year_filter.output_queue.sent_objects) == 1  # type: ignore
-    assert isinstance(year_filter.output_queue.sent_objects[0], Before2020En)  # type: ignore
+    assert year_filter.output_queue.sent_objects == []  # type: ignore
     assert len(year_filter.next_step_queue.sent_objects) == 1  # type: ignore
     assert isinstance(year_filter.next_step_queue.sent_objects[0], Article)  # type: ignore
+    assert ack_handler.acked
+    assert not ack_handler.nacked
+
+    year_filter.process_data_message(
+        EofResult("client_1").to_tlv(),
+        ack_handler.ack,
+        ack_handler.nack,
+    )
+    output = year_filter.output_queue.sent_objects  # type: ignore
+    assert isinstance(output[0], BatchResult)
+    assert len(output[0].results) == 1
+    assert isinstance(output[0].results[0], Before2020En)
+    assert isinstance(output[1], EofResult)
+
+
+def test_year_filter_flushes_full_output_batch(monkeypatch):
+    monkeypatch.setattr("workers.year_filter.src.main.BATCH_SIZE", 2)
+    year_filter = build_year_filter()
+
+    for _ in range(2):
+        year_filter.process_data_message(
+            article_bytes(),
+            ack=lambda: None,
+            nack=lambda: None,
+        )
+
+    output = year_filter.output_queue.sent_objects  # type: ignore
+    assert len(output) == 1
+    assert isinstance(output[0], BatchResult)
+    assert len(output[0].results) == 2
+
+
+def test_control_eof_flushes_replica_batch_before_eof():
+    year_filter = build_year_filter()
+    year_filter._send_output_data(
+        Before2020En("client_1", "https://example.com/article", "2019-05-10")
+    )
+    ack_handler = FakeAckHandler()
+
+    year_filter.process_control_messsage(
+        EofResult("client_1").to_tlv(),
+        ack_handler.ack,
+        ack_handler.nack,
+    )
+
+    output = year_filter.output_queue.sent_objects  # type: ignore
+    assert isinstance(output[0], BatchResult)
+    assert isinstance(output[0].results[0], Before2020En)
+    assert isinstance(output[1], EofResult)
     assert ack_handler.acked
     assert not ack_handler.nacked
 
@@ -123,7 +174,7 @@ def test_eof_is_forwarded_to_both_queues():
 
 @pytest.mark.parametrize("date_modified", ["", "not-a-date"])
 def test_invalid_date_is_handled_without_raising(date_modified):
-    """Test that an invalid date is handled without raising an exception."""
+    """Test that an invalid date is handled without raising an exception but sending ack to avoid infinite loops."""
     print(f"[YEAR_FILTER] Test invalid date is handled without raising...")
     year_filter = build_year_filter()
     ack_handler = FakeAckHandler()
@@ -136,8 +187,8 @@ def test_invalid_date_is_handled_without_raising(date_modified):
 
     assert year_filter.output_queue.sent_objects == []  # type: ignore
     assert year_filter.next_step_queue.sent_objects == []  # type: ignore
-    assert not ack_handler.acked
-    assert ack_handler.nacked
+    assert ack_handler.acked
+    assert not ack_handler.nacked
 
 
 def test_invalid_message_is_handled_without_raising():

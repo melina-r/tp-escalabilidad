@@ -12,10 +12,14 @@ ARTICLE_WC_CONTROL_EXCHANGE = os.getenv("ARTICLE_WC_CONTROL_EXCHANGE", "control_
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "article_words_queue")
 AGGREGATION_AMOUNT = int(os.getenv("AGGREGATION_AMOUNT", "2"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
-BATCH_SIZE = int(os.getenv("BATCH_SIZE", "3"))
+BATCH_SIZE = int(
+    os.getenv("ARTICLE_WORD_COUNTER_BATCH_SIZE", os.getenv("BATCH_SIZE", "100"))
+)
 
 class ArticleWordCounter:
     def __init__(self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None):
+        if BATCH_SIZE < 1:
+            raise ValueError("ARTICLE_WORD_COUNTER_BATCH_SIZE must be greater than zero")
         self.closing = set()
         self.flushed = set()
         self.lock = threading.Lock()
@@ -35,7 +39,7 @@ class ArticleWordCounter:
 
     def _process_data(self, cleaned):
         record = partial_results.ArticleWordCount(
-            cleaned.client, cleaned.url, len(cleaned.words), cleaned.year
+            cleaned.client, cleaned.url, len(set(cleaned.words)), cleaned.year
         )
         self.batches.setdefault(cleaned.client, []).append(record)
         if len(self.batches[cleaned.client]) >= BATCH_SIZE:
@@ -53,8 +57,9 @@ class ArticleWordCounter:
         if not batch:
             return
         target = crc32(client_id.encode("utf-8")) % AGGREGATION_AMOUNT
-        for record in batch:
-            self.data_output_exchange[target].send(record.to_tlv())
+        self.data_output_exchange[target].send(
+            partial_results.BatchResult(client_id, batch).to_tlv()
+        )
         self.batches[client_id] = []
 
     def _drain_closing(self):

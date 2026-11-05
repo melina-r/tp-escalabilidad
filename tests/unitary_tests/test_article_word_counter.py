@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from common.protocol.partial_results import CleanedWords
+from common.protocol.partial_results import BatchResult, CleanedWords, EofResult
 from tests.utils.fakes import FakeAckHandler, FakeQueue
 
 os.environ.setdefault("AGGREGATION_AMOUNT", "2")
@@ -47,8 +47,8 @@ def test_article_word_counter_counts_words_correctly(article_word_counter_setup)
     assert record.year == 2019
 
 
-def test_article_word_counter_counts_words_with_multiple_occurrences(article_word_counter_setup):
-    """Q5 cuenta ocurrencias — "shusha" dos veces suma 2 (a diferencia de word_counter)."""
+def test_article_word_counter_counts_each_word_once(article_word_counter_setup):
+    """Q5 cuenta cada palabra una sola vez por abstract."""
     worker, output_queue, ack_handler = article_word_counter_setup
 
     cleaned = CleanedWords(
@@ -60,7 +60,7 @@ def test_article_word_counter_counts_words_with_multiple_occurrences(article_wor
     )
     worker.process_data_message(body=cleaned.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack)
 
-    assert worker.batches["client_1"][0].word_count == 3
+    assert worker.batches["client_1"][0].word_count == 2
 
 
 def test_article_word_counter_counts_articles_independently(article_word_counter_setup):
@@ -81,3 +81,41 @@ def test_article_word_counter_counts_articles_independently(article_word_counter
     assert records[1].url == "https://example.com/b"
     assert records[1].word_count == 1
 
+
+def test_article_word_counter_publishes_batch_before_eof(article_word_counter_setup):
+    worker, output_queue, ack_handler = article_word_counter_setup
+    cleaned = CleanedWords(
+        client="client_1",
+        in_language="en",
+        url="https://example.com/article",
+        year=2019,
+        words=["one", "two"],
+    )
+    worker.process_data_message(cleaned.to_tlv(), ack_handler.ack, ack_handler.nack)
+    worker.process_data_message(
+        EofResult("client_1").to_tlv(), ack_handler.ack, ack_handler.nack
+    )
+
+    messages = output_queue.sent_objects
+    assert isinstance(messages[0], BatchResult)
+    assert len(messages[0].results) == 1
+    assert isinstance(messages[-1], EofResult)
+
+
+def test_article_word_counter_flushes_full_batch(article_word_counter_setup, monkeypatch):
+    monkeypatch.setattr("workers.article_word_counter.src.main.BATCH_SIZE", 1)
+    worker, output_queue, ack_handler = article_word_counter_setup
+    cleaned = CleanedWords(
+        client="client_1",
+        in_language="en",
+        url="https://example.com/article",
+        year=2019,
+        words=["one"],
+    )
+
+    worker.process_data_message(cleaned.to_tlv(), ack_handler.ack, ack_handler.nack)
+
+    messages = output_queue.sent_objects
+    assert len(messages) == 1
+    assert isinstance(messages[0], BatchResult)
+    assert len(messages[0].results) == 1
