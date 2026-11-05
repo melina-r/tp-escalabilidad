@@ -27,6 +27,7 @@ services:
       - OUTPUT_QUEUE=results_queue
       - SERVER_PORT=8080
       - PYTHONUNBUFFERED=1
+      - QUERY_COUNT=4
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -189,6 +190,7 @@ services:
       - INPUT_QUEUE=join_input
       - OUTPUT_QUEUE=results_queue
       - PYTHONUNBUFFERED=1
+      - UPSTREAM_AMOUNT=2
     depends_on:
       rabbitmq:
         condition: service_healthy

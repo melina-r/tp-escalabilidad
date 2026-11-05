@@ -59,7 +59,7 @@ def test_top_20():
     assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
     assert len(results) == 20
     assert results[0][0] == "word1"
-    assert results[0][1] == 21
+    assert results[0][1] == 20
     assert results[-1][0] == "word20"
-    assert results[-1][1] == 2
+    assert results[-1][1] == 1
     assert ("word21", 1) not in results

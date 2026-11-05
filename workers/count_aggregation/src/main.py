@@ -33,6 +33,8 @@ class CountAggregation:
         self.eof_by_client[client_id] = self.eof_by_client.get(client_id, 0) + 1
         if self.eof_by_client[client_id] < UPSTREAM_AMOUNT:
             return
+        # count_aggregation — en _process_eof, loguear cuántas palabras emite:
+        logging.info(f"[COUNT_AGG_{ID}] flushing {len(self.merged)} words for client {client_id}")
         for (c_id, _), wc in list(self.merged.items()):
             if c_id == client_id:
                 self.output_queue.send(wc.to_tlv())

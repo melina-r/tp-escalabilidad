@@ -4,7 +4,7 @@ import os
 import signal
 import socket
 import threading
-
+import uuid
 from message_handler import MessageHandler
 
 from common.middleware import MessageMiddlewareQueueRabbitMQ
@@ -15,10 +15,10 @@ SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
 MOM_HOST = os.environ["MOM_HOST"]
 INPUT_QUEUE = os.environ["INPUT_QUEUE"]
 OUTPUT_QUEUE = os.environ["OUTPUT_QUEUE"]
-QUERY_COUNT = 3
+QUERY_COUNT = int(os.environ.get("QUERY_COUNT", 4))
 
 
-def handle_client_request(client_socket, handler, shutdown_event):
+def handle_client_request(client_socket, handler, shutdown_event, send_lock):
     input_queue = None
     try:
         input_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
@@ -27,12 +27,14 @@ def handle_client_request(client_socket, handler, shutdown_event):
 
             if msg_type == ext.MsgType.ARTICLE:
                 input_queue.send(handler.parse_article(body).to_tlv())
-                ext.send_msg(client_socket, ext.MsgType.ACK)
+                with send_lock:
+                    ext.send_msg(client_socket, ext.MsgType.ACK)
                 continue
 
             if msg_type == ext.MsgType.END_OF_RECORDS:
                 input_queue.send(handler.create_eof().to_tlv())
-                ext.send_msg(client_socket, ext.MsgType.ACK)
+                with send_lock:
+                    ext.send_msg(client_socket, ext.MsgType.ACK)
                 return
 
             raise ValueError(f"Unexpected client message type: {msg_type}")
@@ -47,7 +49,7 @@ def handle_client_request(client_socket, handler, shutdown_event):
         print("[GATEWAY] Finished handling client request")
 
 
-def handle_client_response(client_socket, handler, shutdown_event):
+def handle_client_response(client_socket, handler, shutdown_event, send_lock):
     output_queue = None
     shutdown_thread = None
     eof_count = 0
@@ -64,11 +66,13 @@ def handle_client_response(client_socket, handler, shutdown_event):
                 logging.info(f"Received EOF for query {query_id}. EOF count: {eof_count}/{QUERY_COUNT}")
                 if eof_count == QUERY_COUNT:
                     ack()
-                    ext.send_msg(client_socket, ext.MsgType.END_OF_RECORDS)
+                    with send_lock:
+                        ext.send_msg(client_socket, ext.MsgType.END_OF_RECORDS)
                     output_queue.stop_consuming()
                     return
             else:
-                ext.send_msg(client_socket, ext.MsgType.RESULT, query_id, fields)
+                with send_lock:
+                    ext.send_msg(client_socket, ext.MsgType.RESULT, query_id, fields)
             ack()
         except OSError:
             if not shutdown_event.is_set():
@@ -172,14 +176,15 @@ def main():  # TODO: check si está bien no usar pool
                 pool = multiprocessing.Pool(processes=2)
                 pool_terminated = False
                 try:
-                    handler = MessageHandler()
+                    handler = MessageHandler(client_id=str(uuid.uuid4()))
+                    send_lock = manager.Lock()
                     request_task = pool.apply_async(
                         handle_client_request,
-                        (client_socket, handler, client_shutdown_event),
+                        (client_socket, handler, client_shutdown_event, send_lock),
                     )
                     response_task = pool.apply_async(
                         handle_client_response,
-                        (client_socket, handler, client_shutdown_event),
+                        (client_socket, handler, client_shutdown_event, send_lock),
                     )
                     request_task.get()
                     response_task.get()

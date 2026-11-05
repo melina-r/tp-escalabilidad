@@ -13,6 +13,7 @@ running = True
 MOM_HOST = os.environ.get("MOM_HOST", "localhost")
 INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "join_input")  # word_counter_output
 OUTPUT_QUEUE = os.environ.get("OUTPUT_QUEUE", "join_output")  # gateway input
+UPSTREAM_AMOUNT = int(os.environ.get("UPSTREAM_AMOUNT", "1"))
 
 class Join:
     def __init__(self, input_queue=None, output_queue=None):
@@ -72,8 +73,11 @@ class Join:
 
         ack()
         client_id = eof_result.client
-        self.eof_by_client[client_id] = True
-
+        self.eof_by_client[client_id] = self.eof_by_client.get(client_id, 0) + 1
+        if self.eof_by_client[client_id] < UPSTREAM_AMOUNT:
+            return
+        # join/main.py — antes de mandar los resultados (línea ~77 después del barrier):
+        logging.info(f"[JOIN] flushing {len(self.words_by_client.get(client_id, {}))} words for client {client_id}")
         words = self.words_by_client.get(client_id, {})
         # Consulta 3: Palabras compartidas por ambos idiomas
         shared_words = [
