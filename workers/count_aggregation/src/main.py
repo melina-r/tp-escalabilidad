@@ -20,8 +20,11 @@ class CountAggregation:
         self.output_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE) if output_queue is None else output_queue
         self.merged = {}
         self.eof_by_client = {}
+        self.flushed_clients = set()
 
     def _process_data(self, wc):
+        if wc.client in self.flushed_clients:
+            return
         logging.info(f"[COUNT_AGG] Procesando datos del cliente {wc.client}: {wc.word}")
         key = (wc.client, wc.word)
         self.merged[key] = self.merged.get(
@@ -29,6 +32,8 @@ class CountAggregation:
         ) + wc
 
     def _process_eof(self, client_id):
+        if client_id in self.flushed_clients:
+            return
         logging.info("Received EOF")
         self.eof_by_client[client_id] = self.eof_by_client.get(client_id, 0) + 1
         if self.eof_by_client[client_id] < UPSTREAM_AMOUNT:
@@ -41,6 +46,7 @@ class CountAggregation:
                 del self.merged[(c_id, word)]
         self.output_queue.send(partial_results.EofResult(client_id).to_tlv())
         self.eof_by_client.pop(client_id, None)
+        self.flushed_clients.add(client_id)
 
     def process_message(self, body, ack, nack):
         try:

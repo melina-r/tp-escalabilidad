@@ -20,8 +20,11 @@ class MeanAggregation:
         self.output_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE) if output_queue is None else output_queue
         self.state = {}
         self.eof_by_client = {}
+        self.flushed_clients = set()
 
     def _process_data(self, rec):
+        if rec.client in self.flushed_clients:
+            return
         logging.info(f"[MEAN_AGG] Procesando datos del cliente {rec.client}: {rec.word_count}")
         state = self.state.setdefault(rec.client, {"sum": 0, "n": 0, "buffer": []})
         if rec.year <= 2020:
@@ -31,6 +34,8 @@ class MeanAggregation:
             state["buffer"].append((rec.url, rec.word_count))
 
     def _process_eof(self, client_id):
+        if client_id in self.flushed_clients:
+            return
         logging.info("[MEAN_AGG] Received EOF")
         self.eof_by_client[client_id] = self.eof_by_client.get(client_id, 0) + 1
         if self.eof_by_client[client_id] < UPSTREAM_AMOUNT:
@@ -47,6 +52,7 @@ class MeanAggregation:
 
         self.output_queue.send(partial_results.EofResult(client_id).to_tlv())
         self.eof_by_client.pop(client_id, None)
+        self.flushed_clients.add(client_id)
 
     def process_message(self, body, ack, nack):
         try:

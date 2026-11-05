@@ -198,3 +198,42 @@ def test_word_cleaner_eof_propagation(word_cleaner_setup):
     assert len(article_word_counter_q.sent_objects) == 1
     assert isinstance(word_counter_q.sent_objects[0], EofResult)
     assert isinstance(article_word_counter_q.sent_objects[0], EofResult)
+
+
+def test_word_cleaner_replicas_process_articles_and_one_propagates_eof():
+    word_counter_queues = [FakeQueue(), FakeQueue()]
+    article_counter_queues = [FakeQueue(), FakeQueue()]
+    workers = [
+        WordCleaner(
+            input_queue=FakeQueue(),
+            output_word_counter=word_counter_queues[index],
+            output_article_counter=article_counter_queues[index],
+        )
+        for index in range(2)
+    ]
+
+    articles = [
+        Article(
+            client="client_1",
+            url=f"https://example.com/{index}",
+            in_language="en",
+            date_created="2019-01-01",
+            date_modified="2019-01-01",
+            name=f"Article {index}",
+            abstract=f"The article number {index} contains words.",
+        )
+        for index in range(2)
+    ]
+    for worker, article in zip(workers, articles):
+        worker.process_data_message(article.to_tlv(), lambda: None, lambda: None)
+
+    eof = EofResult("client_1").to_tlv()
+    workers[0].process_data_message(eof, lambda: None, lambda: None)
+
+    for word_queue, article_queue in zip(word_counter_queues, article_counter_queues):
+        assert sum(isinstance(message, CleanedWords) for message in word_queue.sent_objects) == 1
+        assert sum(isinstance(message, CleanedWords) for message in article_queue.sent_objects) == 1
+    assert sum(isinstance(message, EofResult) for message in word_counter_queues[0].sent_objects) == 1
+    assert sum(isinstance(message, EofResult) for message in article_counter_queues[0].sent_objects) == 1
+    assert not any(isinstance(message, EofResult) for message in word_counter_queues[1].sent_objects)
+    assert not any(isinstance(message, EofResult) for message in article_counter_queues[1].sent_objects)

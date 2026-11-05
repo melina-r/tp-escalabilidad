@@ -6,13 +6,13 @@ import sys
 
 from nltk.corpus import stopwords
 
-from common import middleware
+from common.middleware.middleware_rabbitmq import MessageMiddlewareQueueRabbitMQ
 from common.protocol import partial_results
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "cleaner_input_queue")
 OUTPUT_WORDS_QUEUE = os.getenv("OUTPUT_WORDS_QUEUE", "words_queue")
-OUTPUT_ARTICLES_QUEUE = os.getenv("OUTPUT_ARTICLES_QUEUE", "articles_queue")
+OUTPUT_ARTICLES_QUEUE = os.getenv("OUTPUT_ARTICLES_QUEUE", "article_words_queue")
 
 # From the notebook
 WORD_REGEX = r'\b\w+\b'
@@ -23,15 +23,20 @@ def extract_non_stopwords(abstract):
     words = re.findall(WORD_REGEX, abstract.lower())
     return [w for w in words if w not in STOP_WORDS and not re.fullmatch(NUMBER_REGEX, w)]
 
+
 class WordCleaner:
     def __init__(self, input_queue=None, output_word_counter=None, output_article_counter=None):
-        self.input_queue =  middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE) if input_queue is None else input_queue
-        self.output_word_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_WORDS_QUEUE) if output_word_counter is None else output_word_counter
-        self.output_article_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_ARTICLES_QUEUE) if output_article_counter is None else output_article_counter
+        # Data queues
+        self.input_queue = input_queue or MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+        self.output_word_counter = output_word_counter or MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_WORDS_QUEUE)
+        self.output_article_counter = output_article_counter or MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_ARTICLES_QUEUE)
+        self.shutdown = False
+
 
     def _send(self, message):
         self.output_word_counter.send(message)
         self.output_article_counter.send(message)
+
 
     def process_data_message(self, body, ack, nack):
         try:
@@ -42,8 +47,9 @@ class WordCleaner:
             return
 
         if isinstance(result, partial_results.EofResult):
-            logging.info("Received EOF")
             self._send(result.to_tlv())
+            ack()
+            return
         elif isinstance(result, partial_results.Article):
             article = result
             if article.in_language not in ["en", "fr"]:
@@ -58,11 +64,6 @@ class WordCleaner:
                 self._send(out.to_tlv())
         ack()
 
-    def handle_sigterm(self, signum, frame):
-        """Captura SIGTERM/SIGINT para un Graceful Quit."""
-        logging.info(f"[WORD_CLEANER] Señal {signum} recibida. Deteniendo servicios...")
-
-        self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
 
     def start(self):
         try:
@@ -72,15 +73,29 @@ class WordCleaner:
             self.output_word_counter.close()
             self.output_article_counter.close()
 
+    def stop(self):
+        if self.shutdown:
+            return
+        self.shutdown = True
+        try:
+            self.input_queue.stop_consuming()
+        finally:
+            self.input_queue.close()
+            self.output_word_counter.close()
+            self.output_article_counter.close()
+
+    def handle_sigterm(self, signum, frame):
+        logging.info(f"[WORD_CLEANER] Señal {signum} recibida. Deteniendo servicios...")
+        self.stop()
+
+
 def main():
     logging.basicConfig(level=logging.INFO)
     logging.info("[WORD_CLEANER] Iniciado correctamente. Esperando conexiones/mensajes...")
     cleaner = WordCleaner()
     signal.signal(signal.SIGTERM, cleaner.handle_sigterm)
     signal.signal(signal.SIGINT, cleaner.handle_sigterm)
-
     cleaner.start()
-
     logging.info("[WORD_CLEANER] Proceso finalizado.")
     sys.exit(0)
 

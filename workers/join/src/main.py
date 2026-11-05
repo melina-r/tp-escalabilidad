@@ -13,7 +13,7 @@ running = True
 MOM_HOST = os.environ.get("MOM_HOST", "localhost")
 INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "join_input")  # word_counter_output
 OUTPUT_QUEUE = os.environ.get("OUTPUT_QUEUE", "join_output")  # gateway input
-UPSTREAM_AMOUNT = int(os.environ.get("UPSTREAM_AMOUNT", "1"))
+UPSTREAM_AMOUNT = int(os.environ.get("JOIN_UPSTREAM_AMOUNT", "1"))
 
 class Join:
     def __init__(self, input_queue=None, output_queue=None):

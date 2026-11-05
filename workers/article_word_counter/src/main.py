@@ -1,11 +1,12 @@
 import logging
+import os
 import signal
 import sys
 import threading
-from common import middleware
-import os
-from common.protocol import partial_results
 from zlib import crc32
+
+from common import middleware
+from common.protocol import partial_results
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 ARTICLE_WC_CONTROL_EXCHANGE = os.getenv("ARTICLE_WC_CONTROL_EXCHANGE", "control_ex")
@@ -14,22 +15,41 @@ AGGREGATION_AMOUNT = int(os.getenv("AGGREGATION_AMOUNT", "2"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "3"))
 
+
 class ArticleWordCounter:
-    def __init__(self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None):
+    def __init__(
+        self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None
+    ):
         self.closing = set()
         self.flushed = set()
         self.lock = threading.Lock()
 
-        self.eof_exchange = eof_exchange or middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, ARTICLE_WC_CONTROL_EXCHANGE, ["eof"])
-        self.eof_publisher = eof_publisher or middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, ARTICLE_WC_CONTROL_EXCHANGE, ["eof"])
+        self.eof_exchange = (
+            eof_exchange
+            or middleware.MessageMiddlewareExchangeRabbitMQ(
+                MOM_HOST, ARTICLE_WC_CONTROL_EXCHANGE, ["eof"]
+            )
+        )
+        self.eof_publisher = (
+            eof_publisher
+            or middleware.MessageMiddlewareExchangeRabbitMQ(
+                MOM_HOST, ARTICLE_WC_CONTROL_EXCHANGE, ["eof"]
+            )
+        )
 
-        self.input_queue = input_queue or middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+        self.input_queue = input_queue or middleware.MessageMiddlewareQueueRabbitMQ(
+            MOM_HOST, INPUT_QUEUE
+        )
         if output_queue is not None:
             self.data_output_exchange = [output_queue]
         else:
             self.data_output_exchange = []
             for i in range(AGGREGATION_AMOUNT):
-                self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
+                self.data_output_exchange.append(
+                    middleware.MessageMiddlewareExchangeRabbitMQ(
+                        MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]
+                    )
+                )
 
         self.batches = {}
 
@@ -43,7 +63,7 @@ class ArticleWordCounter:
 
     def _process_eof(self, result):
         client_id = result.client
-        self._flush_batch(client_id)                          # resto del batch pendiente
+        self._flush_batch(client_id)  # resto del batch pendiente
         target = crc32(client_id.encode("utf-8")) % AGGREGATION_AMOUNT
         self.data_output_exchange[target].send(result.to_tlv())  # EOF SOLO a su réplica
         self.batches.pop(client_id, None)
@@ -110,8 +130,12 @@ class ArticleWordCounter:
 
     def handle_sigterm(self, signum, frame):
         logging.info(f"[ARTICLE_WC] Señal {signum} recibida...")
-        self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
-        self.eof_exchange.connection.add_callback_threadsafe(self.eof_exchange.stop_consuming)
+        self.input_queue.connection.add_callback_threadsafe(
+            self.input_queue.stop_consuming
+        )
+        self.eof_exchange.connection.add_callback_threadsafe(
+            self.eof_exchange.stop_consuming
+        )
 
     def start(self):
         t = threading.Thread(
@@ -130,9 +154,12 @@ class ArticleWordCounter:
             for e in self.data_output_exchange:
                 e.close()
 
+
 def main():
     logging.basicConfig(level=logging.INFO)
-    logging.info("[ARTICLE_WC] Iniciado correctamente. Esperando conexiones/mensajes...")
+    logging.info(
+        "[ARTICLE_WC] Iniciado correctamente. Esperando conexiones/mensajes..."
+    )
 
     article_word_counter = ArticleWordCounter()
     signal.signal(signal.SIGTERM, article_word_counter.handle_sigterm)
@@ -142,6 +169,7 @@ def main():
 
     logging.info("[ARTICLE_WC] Proceso finalizado.")
     sys.exit(0)
+
 
 if __name__ == "__main__":
     main()

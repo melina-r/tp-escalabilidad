@@ -43,17 +43,11 @@ services:
       - INPUT_QUEUE=articles_queue
       - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
+      - YEAR_FILTER_CONTROL_EXCHANGE=year_filter_control
+      - REPLICA_COUNT=${YEAR_FILTER_REPLICAS:-2}
       - PYTHONUNBUFFERED=1
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-    networks:
-      - wikipedia_network
-
-  bio_filter:
-    build:
-      context: .
-      dockerfile: workers/bio_filter/Dockerfile
+    deploy:
+      replicas: ${YEAR_FILTER_REPLICAS:-2}
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -70,6 +64,8 @@ services:
       - OUTPUT_WORDS_QUEUE=words_queue
       - OUTPUT_ARTICLES_QUEUE=article_words_queue
       - PYTHONUNBUFFERED=1
+    deploy:
+      replicas: ${WORD_CLEANER_REPLICAS:-2}
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -84,9 +80,12 @@ services:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=words_queue
       - WORD_COUNTER_CONTROL_EXCHANGE=word_counter_control
+      - WORD_COUNTER_REPLICAS=${WORD_COUNTER_REPLICAS:-2}
       - AGGREGATION_AMOUNT=2
       - AGGREGATION_PREFIX=count_aggregation
       - PYTHONUNBUFFERED=1
+    deploy:
+      replicas: ${WORD_COUNTER_REPLICAS:-2}
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -121,7 +120,7 @@ services:
       - MOM_HOST=rabbitmq
       - ID=0
       - OUTPUT_QUEUE=join_input
-      - UPSTREAM_AMOUNT=1
+      - UPSTREAM_AMOUNT=${WORD_COUNTER_REPLICAS:-2}
       - AGGREGATION_PREFIX=count_aggregation
       - PYTHONUNBUFFERED=1
     depends_on:
@@ -138,7 +137,7 @@ services:
       - MOM_HOST=rabbitmq
       - ID=1
       - OUTPUT_QUEUE=join_input
-      - UPSTREAM_AMOUNT=1
+      - UPSTREAM_AMOUNT=${WORD_COUNTER_REPLICAS:-2}
       - AGGREGATION_PREFIX=count_aggregation
       - PYTHONUNBUFFERED=1
     depends_on:
@@ -190,7 +189,7 @@ services:
       - INPUT_QUEUE=join_input
       - OUTPUT_QUEUE=results_queue
       - PYTHONUNBUFFERED=1
-      - UPSTREAM_AMOUNT=2
+      - JOIN_UPSTREAM_AMOUNT=2
     depends_on:
       rabbitmq:
         condition: service_healthy

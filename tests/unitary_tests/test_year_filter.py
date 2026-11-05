@@ -15,6 +15,8 @@ Funcionamiento esperado:
 
 """
 
+import json
+
 import pytest
 from utils.fakes import FakeAckHandler, FakeQueue
 
@@ -155,3 +157,87 @@ def test_invalid_message_is_handled_without_raising():
     assert year_filter.next_step_queue.sent_objects == []  # type: ignore
     assert not ack_handler.acked
     assert ack_handler.nacked
+
+
+def test_replicas_wait_for_all_distinct_done_messages_before_forwarding_eof():
+    class FakeExchange(FakeQueue):
+        def send(self, message, routing_key=None):
+            super().send(message)
+
+    replica_count = 3
+    replicas = [
+        YearFilter(
+            input_queue=FakeQueue(),
+            output_queue=FakeQueue(),
+            next_step_queue=FakeQueue(),
+            eof_exchange=FakeExchange(),
+            eof_publisher=FakeExchange(),
+            replica_count=replica_count,
+            instance_id=f"replica-{index}",
+        )
+        for index in range(replica_count)
+    ]
+    client_id = "client_1"
+
+    for replica in replicas:
+        ack_handler = FakeAckHandler()
+        replica.process_data_message(
+            article_bytes(), ack_handler.ack, ack_handler.nack
+        )
+        assert ack_handler.acked
+
+    ack_handler = FakeAckHandler()
+    replicas[0].process_data_message(
+        EofResult(client_id).to_tlv(), ack_handler.ack, ack_handler.nack
+    )
+    eof_event = json.loads(replicas[0].eof_publisher.sent_bytes[0])
+
+    assert ack_handler.acked
+    assert all(
+        not any(isinstance(message, EofResult) for message in replica.output_queue.sent_objects)
+        for replica in replicas
+    )
+    assert all(
+        not any(isinstance(message, EofResult) for message in replica.next_step_queue.sent_objects)
+        for replica in replicas
+    )
+
+    done_events = []
+    for replica in replicas:
+        replica._process_control_message(eof_event)
+        done_events.append(json.loads(replica.eof_publisher.sent_bytes[-1]))
+
+    coordinator = replicas[0]
+    coordinator._process_control_message(done_events[0])
+    coordinator._process_control_message(done_events[0])
+    coordinator._process_control_message(done_events[1])
+    assert not any(
+        isinstance(message, EofResult)
+        for message in coordinator.output_queue.sent_objects
+    )
+    assert not any(
+        isinstance(message, EofResult)
+        for message in coordinator.next_step_queue.sent_objects
+    )
+
+    coordinator._process_control_message(done_events[2])
+    assert sum(
+        isinstance(message, EofResult)
+        for message in coordinator.output_queue.sent_objects
+    ) == 1
+    assert sum(
+        isinstance(message, EofResult)
+        for message in coordinator.next_step_queue.sent_objects
+    ) == 1
+
+    for replica in replicas[1:]:
+        for done_event in done_events:
+            replica._process_control_message(done_event)
+        assert not any(
+            isinstance(message, EofResult)
+            for message in replica.output_queue.sent_objects
+        )
+        assert not any(
+            isinstance(message, EofResult)
+            for message in replica.next_step_queue.sent_objects
+        )

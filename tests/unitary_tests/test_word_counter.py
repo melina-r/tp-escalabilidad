@@ -14,11 +14,18 @@ Funcionamiento esperado:
 - Si recibe una palabra en un idioma distinto, debe actualizar el registro de idiomas y la cantidad de artículos en los que aparece.
 
 """
+import json
+
 import pytest
 
 from common.protocol.partial_results import CleanedWords, EofResult, WordCount
 from tests.utils.fakes import FakeQueue
 from workers.word_counter.src.main import WordCounter
+
+
+class FakeExchange(FakeQueue):
+    def send(self, message, routing_key=None):
+        super().send(message)
 
 
 @pytest.fixture
@@ -27,8 +34,8 @@ def word_counter_setup():
     output_queue = FakeQueue()
     worker = WordCounter(
         input_queue=FakeQueue(),
-        eof_exchange=FakeQueue(),
-        eof_publisher=FakeQueue(),
+        eof_exchange=FakeExchange(),
+        eof_publisher=FakeExchange(),
         output_queue=output_queue,
     )
     return worker, output_queue, None
@@ -220,3 +227,44 @@ def test_word_counter_eof_propagation(word_counter_setup):
     assert len(output_queue.sent_objects) == 1
     assert isinstance(output_queue.sent_objects[0], EofResult)
     assert output_queue.sent_objects[0].client == "client_1"
+
+
+def test_word_counter_replicas_flush_local_state_and_propagate_eof():
+    replicas = [
+        WordCounter(
+            input_queue=FakeQueue(),
+            eof_exchange=FakeExchange(),
+            eof_publisher=FakeExchange(),
+            output_queue=FakeQueue(),
+            replica_count=2,
+            instance_id=f"word-counter-{index}",
+        )
+        for index in range(2)
+    ]
+    partial_words = [
+        CleanedWords("client_1", "en", "url-1", 2020, ["shared", "english"]),
+        CleanedWords("client_1", "fr", "url-2", 2020, ["shared", "french"]),
+    ]
+    for replica, cleaned_words in zip(replicas, partial_words):
+        replica.process_data_message(
+            cleaned_words.to_tlv(), lambda: None, lambda: None
+        )
+
+    eof = EofResult("client_1")
+    replicas[0].process_data_message(eof.to_tlv(), lambda: None, lambda: None)
+    control_message = json.loads(replicas[0].eof_publisher.sent_bytes[0])
+
+    replicas[0]._process_control_message(control_message)
+    replicas[1]._process_control_message(control_message)
+    replicas[1]._process_control_message(control_message)
+
+    for replica in replicas:
+        messages = replica.data_output_exchange[0].sent_objects
+        word_counts = [message for message in messages if isinstance(message, WordCount)]
+        eof_messages = [message for message in messages if isinstance(message, EofResult)]
+        assert len(word_counts) == 2
+        assert len(eof_messages) == 1
+    assert {message.word for message in replicas[0].data_output_exchange[0].sent_objects
+            if isinstance(message, WordCount)} == {"shared", "english"}
+    assert {message.word for message in replicas[1].data_output_exchange[0].sent_objects
+            if isinstance(message, WordCount)} == {"shared", "french"}

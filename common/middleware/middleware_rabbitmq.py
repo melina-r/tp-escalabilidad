@@ -11,7 +11,7 @@ from .middleware import (
 
 
 class _MessageMiddlewareRabbitMQBase:
-    def __init__(self, host):
+    def __init__(self, host, publisher_confirms=False):
         self.host = host
         self.queue_name = None
         self.consumer_thread_id = None
@@ -20,6 +20,8 @@ class _MessageMiddlewareRabbitMQBase:
                 pika.ConnectionParameters(host=host)
             )
             self.channel = self.connection.channel()
+            if publisher_confirms:
+                self.channel.confirm_delivery()
         except pika.exceptions.AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
@@ -83,8 +85,8 @@ class _MessageMiddlewareRabbitMQBase:
 
 
 class MessageMiddlewareQueueRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMiddlewareQueue):
-    def __init__(self, host, queue_name):
-        super().__init__(host)
+    def __init__(self, host, queue_name, publisher_confirms=False):
+        super().__init__(host, publisher_confirms)
         self.queue_name = queue_name
         try:
             self.channel.queue_declare(queue=queue_name, durable=True)
@@ -110,8 +112,8 @@ class MessageMiddlewareQueueRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMidd
 
 
 class MessageMiddlewareExchangeRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMiddlewareExchange):
-    def __init__(self, host, exchange_name, routing_keys):
-        super().__init__(host)
+    def __init__(self, host, exchange_name, routing_keys, publisher_confirms=False):
+        super().__init__(host, publisher_confirms)
         self.exchange_name = exchange_name
         self.routing_keys = routing_keys
         try:

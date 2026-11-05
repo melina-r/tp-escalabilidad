@@ -75,6 +75,13 @@ def test_count_aggregation_accumulates_counts(count_aggregation_setup):
         nack=ack_handler.nack,
     )
 
+    eof_messages = [
+        message
+        for message in worker.output_queue.sent_objects
+        if isinstance(message, EofResult)
+    ]
+    assert len(eof_messages) == 1
+
     # Check that the output queue has the expected WordCount messages
     words = {m.word: m for m in worker.output_queue.sent_objects if isinstance(m, WordCount)}
     assert len(words) == 2
@@ -83,5 +90,27 @@ def test_count_aggregation_accumulates_counts(count_aggregation_setup):
     assert words["palace"].count == 2
     assert words["palace"].lang == {"en": 1, "fr": 0}
 
+
+def test_count_aggregation_waits_for_each_word_counter_replica(count_aggregation_setup):
+    worker, _, _, ack_handler = count_aggregation_setup
+    eof = EofResult("client_1").to_tlv()
+
+    worker.process_message(eof, ack_handler.ack, ack_handler.nack)
+    assert not any(
+        isinstance(message, EofResult)
+        for message in worker.output_queue.sent_objects
+    )
+
+    worker.process_message(eof, ack_handler.ack, ack_handler.nack)
+    assert sum(
+        isinstance(message, EofResult)
+        for message in worker.output_queue.sent_objects
+    ) == 1
+
+    worker.process_message(eof, ack_handler.ack, ack_handler.nack)
+    assert sum(
+        isinstance(message, EofResult)
+        for message in worker.output_queue.sent_objects
+    ) == 1
 
 

@@ -183,3 +183,23 @@ def test_mean_aggregation_without_articles_before_2020(mean_aggregation_setup):
     assert len(long_articles) == 0
 
 
+def test_mean_aggregation_emits_only_one_eof_after_duplicate_upstream_eofs(
+    mean_aggregation_setup,
+):
+    worker, _, _, ack_handler = mean_aggregation_setup
+    eof_result = EofResult(client="client_1").to_tlv()
+
+    for _ in range(4):
+        worker.process_message(
+            body=eof_result,
+            ack=ack_handler.ack,
+            nack=ack_handler.nack,
+        )
+
+    eof_messages = [
+        message
+        for message in worker.output_queue.sent_objects
+        if isinstance(message, EofResult)
+    ]
+    assert len(eof_messages) == 1
+
