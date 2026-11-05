@@ -1,5 +1,8 @@
+import logging
 import pika
 import threading
+import time
+from pika.exceptions import AMQPConnectionError, ConnectionWrongStateError
 
 from .middleware import (
     MessageMiddlewareCloseError,
@@ -15,68 +18,169 @@ class _MessageMiddlewareRabbitMQBase:
         self.host = host
         self.queue_name = None
         self.consumer_thread_id = None
+        self.owner_thread_id = threading.get_ident()
         try:
+            logging.info(
+                "Creating RabbitMQ connection to %s on thread %s",
+                host,
+                self.owner_thread_id,
+            )
             self.connection = pika.BlockingConnection(
                 pika.ConnectionParameters(host=host)
             )
             self.channel = self.connection.channel()
-        except pika.exceptions.AMQPConnectionError:
+        except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
+        except Exception as e:
+            raise MessageMiddlewareMessageError() from e
+
+    def _ensure_owner_thread(self):
+        if threading.get_ident() != self.owner_thread_id:
+            raise MessageMiddlewareMessageError(
+                "RabbitMQ connection used from a thread other than its owner"
+            )
+
+    def add_callback_threadsafe(self, callback):
+        try:
+            self.connection.add_callback_threadsafe(callback)
+        except AMQPConnectionError as e:
+            raise MessageMiddlewareDisconnectedError() from e
+        except Exception as e:
+            raise MessageMiddlewareMessageError() from e
+
+    def call_later(self, delay, callback):
+        self._ensure_owner_thread()
+        try:
+            return self.connection.call_later(delay, callback)
+        except AMQPConnectionError as e:
+            raise MessageMiddlewareDisconnectedError() from e
+        except Exception as e:
+            raise MessageMiddlewareMessageError() from e
+
+    def process_data_events(self):
+        self._ensure_owner_thread()
+        try:
+            if not self.connection.is_open:
+                raise MessageMiddlewareDisconnectedError()
+            self.connection.process_data_events(time_limit=0)
+        except AMQPConnectionError as e:
+            raise MessageMiddlewareDisconnectedError() from e
+        except MessageMiddlewareDisconnectedError:
+            raise
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
 
     def start_consuming(self, on_message_callback):
         self.consumer_thread_id = threading.get_ident()
+        logging.info(
+            "Starting RabbitMQ consumer for %s on thread %s",
+            self.queue_name,
+            self.consumer_thread_id,
+        )
 
         def callback(channel, method, properties, body):
+            started_at = time.perf_counter()
             ack = lambda: channel.basic_ack(delivery_tag=method.delivery_tag)
             nack = lambda: channel.basic_nack(
                 delivery_tag=method.delivery_tag, requeue=True
             )
-            on_message_callback(body, ack, nack)
+            try:
+                on_message_callback(body, ack, nack)
+            except Exception:
+                logging.exception(
+                    "Exception while processing a RabbitMQ message from %s",
+                    self.queue_name,
+                )
+                raise
+            finally:
+                logging.debug(
+                    "RabbitMQ callback for %s completed in %.3f seconds",
+                    self.queue_name,
+                    time.perf_counter() - started_at,
+                )
 
         try:
             self.channel.basic_qos(prefetch_count=1)
+            queue_name = self.queue_name
+            if queue_name is None:
+                raise MessageMiddlewareMessageError(
+                    "Cannot consume from a RabbitMQ connection without a queue"
+                )
             self.channel.basic_consume(
-                queue=self.queue_name, on_message_callback=callback
+                queue=queue_name, on_message_callback=callback
             )
             self.channel.start_consuming()
-        except pika.exceptions.AMQPConnectionError:
+        except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
+        finally:
+            logging.info("RabbitMQ consumer for %s finished", self.queue_name)
 
     def stop_consuming(self):
         try:
             if not self.connection or not self.connection.is_open:
                 return
             if self.consumer_thread_id == threading.get_ident():
+                logging.info("Stopping RabbitMQ consumer for %s", self.queue_name)
                 self.channel.stop_consuming()
 
             else:
                 try:
+                    logging.info(
+                        "Requesting RabbitMQ consumer stop for %s from thread %s",
+                        self.queue_name,
+                        threading.get_ident(),
+                    )
                     self.connection.add_callback_threadsafe(
                         self.channel.stop_consuming
                     )
 
-                except pika.exceptions.ConnectionWrongStateError:
+                except ConnectionWrongStateError:
+                    logging.warning(
+                        "RabbitMQ connection for %s was already disconnected",
+                        self.queue_name,
+                        exc_info=True,
+                    )
                     return
         except OSError:
+            logging.warning(
+                "RabbitMQ connection for %s was lost while stopping its consumer",
+                self.queue_name,
+                exc_info=True,
+            )
             return
 
-        except pika.exceptions.AMQPConnectionError:
+        except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
 
     def close(self):
         try:
-            if self.connection and self.connection.is_open:
-                self.connection.close()
+            if not self.connection:
+                return
+            if not self.connection.is_open:
+                logging.info(
+                    "RabbitMQ connection for %s was already closed",
+                    self.queue_name,
+                )
+                return
+            logging.info(
+                "Closing RabbitMQ connection for %s on thread %s",
+                self.queue_name,
+                threading.get_ident(),
+            )
+            self.connection.close()
 
-        except (OSError, pika.exceptions.ConnectionWrongStateError):
+        except (OSError, ConnectionWrongStateError):
+            logging.warning(
+                "RabbitMQ connection for %s was lost while closing",
+                self.queue_name,
+                exc_info=True,
+            )
             return
-        except pika.exceptions.AMQPConnectionError:
+        except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
             raise MessageMiddlewareCloseError() from e
@@ -88,7 +192,7 @@ class MessageMiddlewareQueueRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMidd
         self.queue_name = queue_name
         try:
             self.channel.queue_declare(queue=queue_name, durable=True)
-        except pika.exceptions.AMQPConnectionError:
+        except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
@@ -103,7 +207,7 @@ class MessageMiddlewareQueueRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMidd
                     delivery_mode=pika.DeliveryMode.Persistent
                 ),
             )
-        except pika.exceptions.AMQPConnectionError:
+        except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
@@ -119,7 +223,7 @@ class MessageMiddlewareExchangeRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageM
                 exchange=self.exchange_name, exchange_type="topic"
             )
 
-        except pika.exceptions.AMQPConnectionError:
+        except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
@@ -137,7 +241,7 @@ class MessageMiddlewareExchangeRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageM
                     routing_key=routing_key,
                 )
             super().start_consuming(on_message_callback)
-        except pika.exceptions.AMQPConnectionError:
+        except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
@@ -149,7 +253,7 @@ class MessageMiddlewareExchangeRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageM
                 self.channel.basic_publish(
                     exchange=self.exchange_name, routing_key=routing_key, body=message
                 )
-        except pika.exceptions.AMQPConnectionError:
+        except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
