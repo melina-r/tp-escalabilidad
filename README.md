@@ -1,138 +1,105 @@
-# tp-escalabilidad
+# TP‑Escalabilidad
 Trabajo práctico de escalabilidad para la materia Sistemas Distribuidos I - Grupo 19
 
-El cliente envia mensajes del estilo:
+Simula un pipeline de procesamiento de artículos donde varios workers filtran, transforman y agregan datos antes de enviarlos al cliente.
 
-MSG_TYPE | TOTAL_SIZE | BODY
-- MSG_TYPE = ARTICLE
-Body -> [(size | field)] en un orden preestablecido
-EOF  -> ""
-ACK  -> 1
+## Arquitectura y flujo de datos
+```mermaid
+flowchart TD
+    Cliente -->|ARTICLE| Gateway
+    Gateway -->|ARTICLE| YearFilter
+    YearFilter -->|Before2020En| Gateway
+    YearFilter -->|Article| WordCleaner
+    Gateway -->|Before2020En| Cliente
+    WordCleaner -->|CleanedWords| WordCounter
+    WordCleaner -->|CleanedWords| ArticleWordCounter
+    WordCounter -->|WordCount| CountAggregation
+    CountAggregation -->|WordCount| Join
+    Join -->|Top20| Gateway
+    Join -->|SharedWords| Gateway
+    Gateway -->|Top20| Cliente
+    Gateway -->|SharedWords| Cliente
+    ArticleWordCounter -->|ArticleWords| MeanAggregation
+    MeanAggregation -->|LongArticle| Gateway
+    Gateway -->|LongArticle| Cliente
+```
 
-El CSV de entrada debe tener las columnas en este orden:
-`,abstract,date_created,date_modified,in_language,name,url`.
-La primera columna es un índice vacío y no se envía al gateway. El cliente
-envía las otras seis columnas en ese mismo orden dentro de cada mensaje
-`ARTICLE`.
+## Dependencias
+- **Python 3.9+** (se usa `requirements.txt` dentro de cada worker)
+- **Docker & Docker‑Compose** (para levantar todo el stack)
+- **RabbitMQ** (broker de mensajería, incluido en el compose)
+- **NLTK** (stop‑words en `WordCleaner`)
 
-Y recibe results con el formato listo para escribir en un archivo csv:
-el primer resultado de cada tipo podria ser el encabezado del archivo csv que indica en qué orden se envian los resultados?
+## Cómo ejecutar el proyecto
+```bash
+#Construir y levantar los contenedores
+docker compose up --build -d   # -d para ejecutar en background
 
-(PENDIENTE: batches?)
+#Construir y levantar el cliente
+cd client
+docker compose up --build -d
+```
 
-El gateway lee primero el MSG_TYPE, después el total_size y ahí todo el resto que sería el articulo.
-El message handler parsea el articulo y agrega el client_uuid
+## Como ejecutar los tests
 
+```bash
+#Construir y levantar los contenedores
+docker compose up --build -d   # -d para ejecutar en background
+python -m pytest tests -v       # -v para ver los detalles
+docker compose down
+```
 
+## Generar referencias y verificar un dataset
 
+Generá primero los CSV de referencia a partir del dataset. Los archivos se
+guardan localmente en `verify/expected_outputs/<nombre_del_dataset>/` y están
+excluidos de Git para no subir resultados grandes.
 
-Consulta 1 - Url y fecha de modificación para artículos escritos en inglés hasta 2020 inclusive. -> "before_2020_article"
-[( url , fecha_mod)]
+```bash
+python verify/generate_expected_outputs.py datasets/wikipedia_articles_small.csv
+```
 
-Resultado parcial:
-Before2020En:
-    url: string
-    fecha_mod: string
+Después, construí y levantá los servicios, ejecutá el cliente con ese dataset y
+compará sus cuatro salidas con las referencias. El orden de las filas no afecta
+la comparación.
 
-TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD | SIZE_FIELD | ...
+```bash
+python verify/run_dataset.py wikipedia_articles_small.csv
+```
 
+El argumento del generador puede ser cualquier archivo CSV con las columnas
+`abstract`, `date_modified`, `in_language` y `url`; por ejemplo:
+`python verify/generate_expected_outputs.py datasets/wikipedia_articles_big.csv`.
+También se puede elegir otro directorio de salida con `--output-dir`.
+Para contar palabras se usa la limpieza del worker: minúsculas, stopwords en
+inglés y francés, exclusión de números y palabras únicas por abstract. El año
+se obtiene de `date_modified`, como en el pipeline. Para ejecutar el generador
+fuera de Docker, instalá sus dependencias y el corpus de stopwords de NLTK:
 
-Consulta 2 - No se realiza
+```bash
+python -m pip install -r workers/requirements.txt
+python -m nltk.downloader stopwords
+```
 
-Consulta 3 - Listado de palabras únicas compartidas entre cualquier artículo escrito en inglés y  cualquier artículo escrito en francés. -> "shared_words"
-[ words ]
+El stack principal queda levantado al terminar la verificación.
 
-Resultado parcial:
-SharedWord:
-    word: string
+## Batches entre workers
 
-TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD | SIZE_FIELD
+Estos enlaces publican resultados de datos agrupados en un único mensaje de
+RabbitMQ: `YearFilter -> Gateway`, `WordCounter -> CountAggregation`,
+`CountAggregation -> Join` y `ArticleWordCounter -> MeanAggregation`.
+El tamaño se configura por flujo mediante `YEAR_FILTER_BATCH_SIZE`,
+`WORD_COUNTER_BATCH_SIZE`, `COUNT_AGGREGATION_BATCH_SIZE` y
+`ARTICLE_WORD_COUNTER_BATCH_SIZE`; todos tienen default `100`. Al completar
+un cliente se publica cualquier batch parcial antes del EOF, que sigue siendo
+un mensaje individual. Los consumidores también aceptan resultados individuales
+para conservar compatibilidad con mensajes existentes. Los tamaños deben ser
+mayores que cero. Se pueden definir en un
+archivo `.env` junto a `docker-compose.yaml`, por ejemplo:
 
-Consulta 4 - Pares (palabra, cantidad) del top 20 palabras más utilizadas entre todos los abstracts. Dentro de un mismo abstract las palabras se cuentan una sola vez y las palabras triviales (stopwords) se excluyen del top. -> "top_20"
-[ (word, cant) ]
-
-Resultado parcial:
-Top20:
-    word: string
-    cant: int
-
-TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD | SIZE_FIELD | ...
-
-Consulta 5 - Url y cantidad de palabras de abstract para los artículos escritos a partir del 2021 cuya  cantidad de palabras en el abstract sea superior al promedio de palabras de abstract de  todos los artículos escritos hasta el 2020 inclusive. Se aplica el mismo criterio para contabilizar palabras que la query anterior. -> "long_articles"
-
-Resultado parcial:
-LongArticle:
-    url: string
-    word_count: int
-
-TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD | SIZE_FIELD | ...
-
-
---------------------------------------
-
-Cadena de consultas
-
-Cliente -> Article -> Gateway
-
-Gateway -> Article -> YearFilter
-
-YearFilter -> Before2020En -> Gateway
-YearFilter -> Article -> WordCleaner
-
-Gateway -> Before2020En -> Cliente
-
-WordCleaner -> CleanedWords -> WordCounter
-WordCleaner -> CleanedWords -> ArticleWordCounter
-
-WordCounter -> WordCount -> CountAggregation
-CountAggregation -> WordCount -> Join
-
-Join -> Top20 -> Gateway
-Join -> SharedWords -> Gateway
-
-Gateway -> Top20 -> Cliente
-Gateway -> SharedWords -> Gateway
-
-ArticleWordCounter -> ArticleWords -> MeanAggregation
-MeanAggregation -> LongArticle -> Gateway
-
-Gateway -> LongArticle -> Cliente
-
-Resumen de objetos necesarios:
-    Resultados:
-        Before2020En
-        SharedWord
-        Top20
-        LongArticle
-
-    Intermedios:
-        CleanedWords
-        WordCount
-        ArticleWords
-
-
-CleanedWords:
-    in_language: string
-    url: string
-    year: int
-    words: [string]
-
-TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD(in_lang) | TYPE_SIZE(len(in_lang)) | in_lang
-| TYPE_FIELD(url) | TYPE_SIZE(len(url)) | url | TYPE_FIELD(year) | TYPE_SIZE(4) | year | TYPE_FIELD(word) | TYPE_SIZE(len(word)) | word | ...
-
-WordCount:
-    word: string
-    cant: int
-    lang: dict{"en": 0, "fr": 0}
-
-TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD(word) | TYPE_SIZE(len(word)) | word
-| TYPE_FIELD (count) | TYPE_SIZE (4) | cant | TYPE_FIELD (en_cant) | FIELD_SIZE (4) | en_cant | TYPE_FIELD(fr_cant) | FIELD_SIZE(4) | fr_cant
-
-ArticleWordCount:
-    year: int
-    word_count: int
-    url: string
-
-TYPE_RESULT | TOTAL_SIZE | TYPE_FIELD(year) | FIELD_SIZE(4) | year
-| FIELD_SIZE(4) | word_count | TYPE_FIELD(url) | FIELD_SIZE(len(url)) | url
-
+```dotenv
+YEAR_FILTER_BATCH_SIZE=100
+WORD_COUNTER_BATCH_SIZE=100
+COUNT_AGGREGATION_BATCH_SIZE=100
+ARTICLE_WORD_COUNTER_BATCH_SIZE=100
+```

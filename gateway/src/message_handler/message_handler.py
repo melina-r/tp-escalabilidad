@@ -68,6 +68,17 @@ class MessageHandler:
 
         raise ValueError(f"Unsupported pipeline result type: {result_type.name}")
 
+    def process_pipeline_messages(
+        self, message: bytes
+    ) -> list[tuple[int | None, list[str], bool]]:
+        result = partial_results.from_bytes(message)
+        if isinstance(result, partial_results.BatchResult):
+            return [
+                self.process_pipeline_message(item.to_tlv())
+                for item in result.results
+            ]
+        return [self.process_pipeline_message(message)]
+
     def serialize_article(self, fields: list[str]) -> bytes:
         return self.parse_article(fields).to_tlv()
 

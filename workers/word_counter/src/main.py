@@ -13,10 +13,13 @@ WORD_COUNTER_CONTROL_EXCHANGE = os.getenv("WORD_COUNTER_CONTROL_EXCHANGE", "cont
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "words_queue")
 AGGREGATION_AMOUNT = int(os.getenv("AGGREGATION_AMOUNT", "2"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "count_aggregation")
+BATCH_SIZE = int(os.getenv("WORD_COUNTER_BATCH_SIZE", "100"))
 
 
 class WordCounter:
     def __init__(self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None):
+        if BATCH_SIZE < 1:
+            raise ValueError("WORD_COUNTER_BATCH_SIZE must be greater than zero")
         self.closing = set()
         self.flushed = set()
         self.lock = threading.Lock()
@@ -45,13 +48,19 @@ class WordCounter:
     def _process_eof(self, result):
         client_id = result.client
         logging.info(f"[WORD_COUNTER] Broadcasting EOF for client {client_id}")
+        items_by_target = {}
         for (c_id, word), final_word_item in self.amount_by_word.items():
             if c_id != client_id:
                 continue
-            # Hash by word
-            self.data_output_exchange[crc32(word.encode("utf-8")) % len(self.data_output_exchange)].send(
-                final_word_item.to_tlv()
-            )
+            target = crc32(word.encode("utf-8")) % len(self.data_output_exchange)
+            items_by_target.setdefault(target, []).append(final_word_item)
+
+        for target, items in items_by_target.items():
+            for offset in range(0, len(items), BATCH_SIZE):
+                batch = partial_results.BatchResult(
+                    client_id, items[offset : offset + BATCH_SIZE]
+                )
+                self.data_output_exchange[target].send(batch.to_tlv())
 
         # After sending all client_id's data, delete it
         finished_keys = [k for k in self.amount_by_word if k[0] == client_id]

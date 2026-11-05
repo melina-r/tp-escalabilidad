@@ -27,14 +27,14 @@ services:
       - OUTPUT_QUEUE=results_queue
       - SERVER_PORT=8080
       - PYTHONUNBUFFERED=1
-      - QUERY_COUNT=3
+      - YEAR_FILTER_AMOUNT=2
     depends_on:
       rabbitmq:
         condition: service_healthy
     networks:
       - wikipedia_network
 
-  year_filter:
+  year_filter_0:
     build:
       context: .
       dockerfile: workers/year_filter/Dockerfile
@@ -44,16 +44,30 @@ services:
       - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
+      - CONTROL_EXCHANGE=year_filter_control
+      - YEAR_FILTER_AMOUNT=2
+      - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
+      - YEAR_FILTER_ID=0
     depends_on:
       rabbitmq:
         condition: service_healthy
     networks:
       - wikipedia_network
 
-  bio_filter:
+  year_filter_1:
     build:
       context: .
-      dockerfile: workers/bio_filter/Dockerfile
+      dockerfile: workers/year_filter/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=articles_queue
+      - OUTPUT_QUEUE=results_queue
+      - NEXT_STEP_QUEUE=cleaner_input_queue
+      - PYTHONUNBUFFERED=1
+      - CONTROL_EXCHANGE=year_filter_control
+      - YEAR_FILTER_AMOUNT=2
+      - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
+      - YEAR_FILTER_ID=1
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -70,6 +84,8 @@ services:
       - OUTPUT_WORDS_QUEUE=words_queue
       - OUTPUT_ARTICLES_QUEUE=article_words_queue
       - PYTHONUNBUFFERED=1
+    deploy:
+      replicas: 2
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -86,6 +102,7 @@ services:
       - WORD_COUNTER_CONTROL_EXCHANGE=word_counter_control
       - AGGREGATION_AMOUNT=2
       - AGGREGATION_PREFIX=count_aggregation
+      - WORD_COUNTER_BATCH_SIZE=${WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
     depends_on:
       rabbitmq:
@@ -103,7 +120,7 @@ services:
       - ARTICLE_WC_CONTROL_EXCHANGE=article_wc_control
       - AGGREGATION_AMOUNT=2
       - AGGREGATION_PREFIX=mean_aggregation
-      - BATCH_SIZE=100
+      - ARTICLE_WORD_COUNTER_BATCH_SIZE=${ARTICLE_WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
     deploy:
       replicas: 2
@@ -123,6 +140,7 @@ services:
       - OUTPUT_QUEUE=join_input
       - UPSTREAM_AMOUNT=1
       - AGGREGATION_PREFIX=count_aggregation
+      - COUNT_AGGREGATION_BATCH_SIZE=${COUNT_AGGREGATION_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
     depends_on:
       rabbitmq:
@@ -140,6 +158,7 @@ services:
       - OUTPUT_QUEUE=join_input
       - UPSTREAM_AMOUNT=1
       - AGGREGATION_PREFIX=count_aggregation
+      - COUNT_AGGREGATION_BATCH_SIZE=${COUNT_AGGREGATION_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
     depends_on:
       rabbitmq:

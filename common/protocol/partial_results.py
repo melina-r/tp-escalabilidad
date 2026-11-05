@@ -61,6 +61,46 @@ class EofResult(PartialResult):
         return EofResult(values[FieldType.CLIENT_ID])
 
 
+class BatchResult(PartialResult):
+    def __init__(self, client, results):
+        super().__init__(client)
+        if not results:
+            raise ValueError("BatchResult must contain at least one result")
+        if any(
+            not isinstance(result, PartialResult)
+            or isinstance(result, (EofResult, BatchResult))
+            or result.client != client
+            for result in results
+        ):
+            raise ValueError("Batch items must be non-EOF results for the same client")
+        self.results = list(results)
+
+    def to_tlv(self):
+        fields = [(FieldType.CLIENT_ID, self.client)]
+        fields.extend(
+            (FieldType.BATCH_ITEM, result.to_tlv()) for result in self.results
+        )
+        return serialize_result(TypeResult.BATCH, fields)
+
+    @staticmethod
+    def from_bytes(data):
+        fields = deserialize_result(data, TypeResult.BATCH)
+        values = dict(fields)
+        try:
+            client = values[FieldType.CLIENT_ID]
+        except KeyError as error:
+            raise ValueError("Missing required field for BatchResult") from error
+        items = [
+            from_bytes(value)
+            for field_type, value in fields
+            if field_type == FieldType.BATCH_ITEM
+        ]
+        try:
+            return BatchResult(client, items)
+        except ValueError as error:
+            raise ValueError("Invalid BatchResult items") from error
+
+
 class Article(PartialResult):
     def __init__(
         self, client, url, date_created, date_modified, in_language, name, abstract
@@ -332,6 +372,7 @@ class ArticleWordCount(PartialResult):
 
 RESULT_DESERIALIZERS = {
     TypeResult.EOF: EofResult.from_bytes,
+    TypeResult.BATCH: BatchResult.from_bytes,
     TypeResult.ARTICLE: Article.from_bytes,
     TypeResult.BEFORE_2020_EN: Before2020En.from_bytes,
     TypeResult.SHARED_WORD: SharedWord.from_bytes,

@@ -19,6 +19,7 @@ class FieldType(Enum):
     EN_COUNT = 10
     FR_COUNT = 11
     WORD_COUNT = 12
+    BATCH_ITEM = 13
 
     def to_bytes(self):
         return self.value.to_bytes(TYPE_SIZE, "big")
@@ -43,6 +44,7 @@ class TypeResult(Enum):
     WORD_COUNT = 6
     ARTICLE_WORD_COUNT = 7
     ARTICLE = 8
+    BATCH = 9
 
     def to_bytes(self):
         return self.value.to_bytes(TYPE_SIZE, "big")
@@ -60,6 +62,8 @@ class TypeResult(Enum):
 def _serialize_value(value):
     if isinstance(value, int):
         return value.to_bytes(INTEGER_SIZE, "big", signed=False)
+    if isinstance(value, bytes):
+        return value
     if isinstance(value, str):
         return value.encode("utf-8")
     raise TypeError(f"Unsupported field value type: {type(value).__name__}")
@@ -105,6 +109,8 @@ def deserialize_fields(data):
             if len(raw) != INTEGER_SIZE:
                 raise ValueError(f"Invalid integer size for {field_type.name}")
             value = int.from_bytes(raw, "big", signed=False)
+        elif field_type == FieldType.BATCH_ITEM:
+            value = raw
         else:
             value = raw.decode("utf-8")
         fields.append((field_type, value))
