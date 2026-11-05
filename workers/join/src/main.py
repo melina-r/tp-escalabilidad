@@ -79,6 +79,7 @@ class Join:
         # join/main.py — antes de mandar los resultados (línea ~77 después del barrier):
         logging.info(f"[JOIN] flushing {len(self.words_by_client.get(client_id, {}))} words for client {client_id}")
         words = self.words_by_client.get(client_id, {})
+        logging.info(f"[JOIN] flush for {client_id}: {[w.word for w in top_20_words]}")
         # Consulta 3: Palabras compartidas por ambos idiomas
         shared_words = [
             word_count

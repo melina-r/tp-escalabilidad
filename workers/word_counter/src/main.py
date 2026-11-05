@@ -106,7 +106,9 @@ class WordCounter:
             return
 
         with self.lock:
-            if result.client not in self.flushed:
+            if result.client in self.flushed:
+                self.flushed.discard(result.client)
+            else:
                 self.closing.add(result.client)
                 self.input_queue.connection.add_callback_threadsafe(self._drain_closing)
 

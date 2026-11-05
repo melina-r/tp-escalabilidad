@@ -130,10 +130,11 @@ def handle_signal(
         server_socket.shutdown(socket.SHUT_RDWR)
     except OSError:
         pass
-    try:
-        client_socket.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        pass
+    if client_socket is not None:
+        try:
+            client_socket.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 def main():  # TODO: check si está bien no usar pool

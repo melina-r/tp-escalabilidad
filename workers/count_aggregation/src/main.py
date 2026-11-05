@@ -35,10 +35,10 @@ class CountAggregation:
             return
         # count_aggregation — en _process_eof, loguear cuántas palabras emite:
         logging.info(f"[COUNT_AGG_{ID}] flushing {len(self.merged)} words for client {client_id}")
-        for (c_id, _), wc in list(self.merged.items()):
+        for (c_id, word), wc in list(self.merged.items()):
             if c_id == client_id:
                 self.output_queue.send(wc.to_tlv())
-                del self.merged[(c_id, _)]
+                del self.merged[(c_id, word)]
         self.output_queue.send(partial_results.EofResult(client_id).to_tlv())
         self.eof_by_client.pop(client_id, None)
 

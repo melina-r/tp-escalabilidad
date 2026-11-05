@@ -55,7 +55,7 @@ def test_top_20():
             query_id, fields = body
             if query_id == 4:
                 results.append((fields[0], int(fields[1])))
-
+    print(results)
     assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
     assert len(results) == 20
     assert results[0][0] == "word1"
