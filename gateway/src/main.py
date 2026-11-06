@@ -48,6 +48,16 @@ def handle_client_request(sock_fd, client_id, shutdown_event, send_lock):
                 with send_lock:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
                 return
+            
+            if msg_type == ext.MsgType.ARTICLE_BATCH:
+                for fields in body:                      # body = list[list[str]]
+                    batch.append(handler.parse_article(fields))
+                    if len(batch) >= BATCH_SIZE:
+                        input_queue.send(BatchResult(client_id, batch).to_tlv())
+                        batch.clear()
+                with send_lock:
+                    ext.send_msg(client_socket, ext.MsgType.ACK)
+                continue 
 
             raise ValueError(f"Unexpected client message type: {msg_type}")
     except OSError:

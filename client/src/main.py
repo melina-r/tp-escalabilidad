@@ -23,6 +23,7 @@ OUTPUTS = {
     4: ("top_words.csv", ["word", "count"]),
     5: ("long_articles.csv", ["url", "word_count"]),
 }
+CLIENT_BATCH_SIZE = int(os.environ.get("CLIENT_BATCH_SIZE", 20))
 
 
 class Client:
@@ -66,11 +67,18 @@ class Client:
             signal.signal(signum, previous_handler)
         self._signal_handlers.clear()
 
+    def _send_and_wait(self, msg_type, *args):
+        ext.send_msg(self.server_socket, msg_type, *args)
+        msg_type, _ = self._ack_queue.get()
+        if msg_type != ext.MsgType.ACK:
+            raise TypeError("Expected an ACK message")
+
     def _sender(self, input_file, error_event):
         logging.info("Sending article records")
         try:
             with open(input_file) as csvfile:
                 csv_reader = csv.DictReader(csvfile)
+                batch = []
                 for row in csv_reader:
                     if error_event.is_set():
                         return
@@ -82,11 +90,13 @@ class Client:
                             f"Input CSV is missing columns: {', '.join(missing_columns)}"
                         )
                     fields = [row[c] for c in ARTICLE_COLS]
-                    ext.send_msg(self.server_socket, ext.MsgType.ARTICLE, fields)
-                    msg_type, _ = self._ack_queue.get()
-                    if msg_type != ext.MsgType.ACK:
-                        raise TypeError("Expected an ACK message")
-
+                    batch.append(fields)
+                    if len(batch) >= CLIENT_BATCH_SIZE:
+                        self._send_and_wait(ext.MsgType.ARTICLE_BATCH, batch)
+                        batch = []
+                    
+            if batch:
+                self._send_and_wait(ext.MsgType.ARTICLE_BATCH, batch)
             ext.send_msg(self.server_socket, ext.MsgType.END_OF_RECORDS)
             msg_type, _ = self._ack_queue.get()
             if msg_type != ext.MsgType.ACK:
