@@ -110,6 +110,18 @@ class WordCleaner:
         self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
         self.eof_exchange.connection.add_callback_threadsafe(self.eof_exchange.stop_consuming)
 
+    def _service_publishers(self):
+        for publisher in (self.eof_publisher,):
+            try:
+                publisher.process_data_events()
+            except Exception as e:
+                logging.error(f"Error processing data event: {e}")
+        try:
+            self.input_queue.call_later(1.0, self._service_publishers)
+        except Exception as e:
+            logging.error(f"Error calling later: {e}")
+            pass
+
     def start(self):
         t = threading.Thread(
             target=self.eof_exchange.start_consuming,
@@ -117,7 +129,9 @@ class WordCleaner:
         )
         t.start()
         try:
+            self.input_queue.call_later(0.1, self._service_publishers)
             self.input_queue.start_consuming(self.process_data_message)
+            
         finally:
             self.eof_exchange.stop_consuming()
             t.join()

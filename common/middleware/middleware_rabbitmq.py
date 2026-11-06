@@ -26,7 +26,7 @@ class _MessageMiddlewareRabbitMQBase:
                 self.owner_thread_id,
             )
             self.connection = pika.BlockingConnection(
-                pika.ConnectionParameters(host=host)
+                pika.ConnectionParameters(host=host, heartbeat=600)
             )
             self.channel = self.connection.channel()
         except AMQPConnectionError:
