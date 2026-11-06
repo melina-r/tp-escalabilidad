@@ -50,6 +50,7 @@ class YearFilter:
         self._runtime_error = None
         self._cleanup_errors = []
         self.output_batches = {}
+        self._eof_seen_clients = set()
 
     def _send_output_data(self, result):
         batch = self.output_batches.setdefault(result.client, [])
@@ -77,6 +78,7 @@ class YearFilter:
             return
 
         if isinstance(input_result, EofResult):
+            self._eof_seen_clients.add(input_result.client)
             self._send_output_eof(input_result)
             self.control_output_exchange.send(
                 message,
@@ -146,17 +148,24 @@ class YearFilter:
             return
 
         if isinstance(result, EofResult):
+            if result.client in self._eof_seen_clients:
+                logging.info("EOF already seen for client %s, skipping", result.client)
+                ack()
+                return
+            self._eof_seen_clients.add(result.client)
             if (
                 self._data_thread_id is None
                 or threading.get_ident() == self._data_thread_id
             ):
                 self._send_output_eof(result)
+                self.control_output_exchange.send(message)
                 ack()
                 return
 
             def forward_eof():
                 try:
                     self._send_output_eof(result)
+                    self.control_output_exchange.send(message)
                 except Exception:
                     logging.exception("Error forwarding control EOF")
                     self._schedule_control_ack(nack)
