@@ -27,7 +27,7 @@ services:
       - OUTPUT_QUEUE=results_queue
       - SERVER_PORT=8080
       - PYTHONUNBUFFERED=1
-      - YEAR_FILTER_AMOUNT=2
+      - YEAR_FILTER_AMOUNT=4
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -45,7 +45,7 @@ services:
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
       - CONTROL_EXCHANGE=year_filter_control
-      - YEAR_FILTER_AMOUNT=2
+      - YEAR_FILTER_AMOUNT=4
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
       - YEAR_FILTER_ID=0
     depends_on:
@@ -65,9 +65,49 @@ services:
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
       - CONTROL_EXCHANGE=year_filter_control
-      - YEAR_FILTER_AMOUNT=2
+      - YEAR_FILTER_AMOUNT=4
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
       - YEAR_FILTER_ID=1
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+    
+  year_filter_2:
+    build:
+      context: .
+      dockerfile: workers/year_filter/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=articles_queue
+      - OUTPUT_QUEUE=results_queue
+      - NEXT_STEP_QUEUE=cleaner_input_queue
+      - PYTHONUNBUFFERED=1
+      - CONTROL_EXCHANGE=year_filter_control
+      - YEAR_FILTER_AMOUNT=4
+      - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
+      - YEAR_FILTER_ID=2
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+  
+  year_filter_3:
+    build:
+      context: .
+      dockerfile: workers/year_filter/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=articles_queue
+      - OUTPUT_QUEUE=results_queue
+      - NEXT_STEP_QUEUE=cleaner_input_queue
+      - PYTHONUNBUFFERED=1
+      - CONTROL_EXCHANGE=year_filter_control
+      - YEAR_FILTER_AMOUNT=4
+      - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
+      - YEAR_FILTER_ID=3
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -85,7 +125,7 @@ services:
       - OUTPUT_ARTICLES_QUEUE=article_words_queue
       - PYTHONUNBUFFERED=1
     deploy:
-      replicas: 2
+      replicas: 4
     depends_on:
       rabbitmq:
         condition: service_healthy

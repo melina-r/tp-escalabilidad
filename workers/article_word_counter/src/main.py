@@ -85,6 +85,11 @@ class ArticleWordCounter:
 
             self.eof_publisher.send(result.to_tlv())
 
+        elif isinstance(result, partial_results.BatchResult):
+            logging.info("Received cleaned words")
+            for item in result.results:
+                self._process_data(item)
+
         elif isinstance(result, partial_results.CleanedWords):
             self._process_data(result)
 

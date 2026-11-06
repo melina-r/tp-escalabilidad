@@ -85,7 +85,12 @@ class YearFilter:
             ack()
             return
 
-        if not isinstance(input_result, Article):
+        articles = []
+        if isinstance(input_result, Article):
+            articles = [input_result]
+        elif isinstance(input_result, BatchResult):
+            articles = input_result.results
+        else:
             logging.error(
                 "Unexpected result type in year filter: %s",
                 type(input_result).__name__,
@@ -93,23 +98,24 @@ class YearFilter:
             nack()
             return
 
-        article = input_result
-        try:
-            year = int(article.date_modified.split("-", 1)[0])
-        except (AttributeError, ValueError):
-            logging.error("Invalid date_modified in article: %r", article.date_modified)
-            # Skip this article and continue processing, no requeue
-            ack()
-            return
+        for article in articles:
+            if not isinstance(article, Article):
+                continue
+            try:
+                year = int(article.date_modified.split("-", 1)[0])
+            except (AttributeError, ValueError):
+                logging.error("Invalid date_modified in article: %r", article.date_modified)
+                # Skip this article and continue processing, no requeue
+                continue
 
-        if year <= 2020 and article.in_language == "en":
-            self._send_output_data(
-                Before2020En(
-                    article.client, article.url, article.date_modified
+            if year <= 2020 and article.in_language == "en":
+                self._send_output_data(
+                    Before2020En(
+                        article.client, article.url, article.date_modified
+                    )
                 )
-            )
 
-        self.next_step_queue.send(article.to_tlv())
+            self.next_step_queue.send(article.to_tlv())
         ack()
 
     def _recv_eof(self, message, ack, nack):

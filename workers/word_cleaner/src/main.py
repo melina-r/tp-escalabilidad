@@ -13,25 +13,36 @@ MOM_HOST = os.getenv("MOM_HOST", "localhost")
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "cleaner_input_queue")
 OUTPUT_WORDS_QUEUE = os.getenv("OUTPUT_WORDS_QUEUE", "words_queue")
 OUTPUT_ARTICLES_QUEUE = os.getenv("OUTPUT_ARTICLES_QUEUE", "articles_queue")
-
+BATCH_SIZE = int(os.getenv("CLEANER_BATCH_SIZE", "20"))
 # From the notebook
-WORD_REGEX = r'\b\w+\b'
-NUMBER_REGEX = r'[+-]?((\d+\.?\d*)|(\.\d+))'
+WORD_PATTERN = re.compile(r'\b\w+\b')
+NUMBER_PATTERN = re.compile(r'[+-]?((\d+\.?\d*)|(\.\d+))')
 STOP_WORDS = set(stopwords.words('english')) | set(stopwords.words('french'))
 
 def extract_non_stopwords(abstract):
-    words = re.findall(WORD_REGEX, abstract.lower())
-    return [w for w in words if w not in STOP_WORDS and not re.fullmatch(NUMBER_REGEX, w)]
+    words = WORD_PATTERN.findall(abstract.lower())
+    return [w for w in words if w not in STOP_WORDS and not NUMBER_PATTERN.fullmatch(w)]
 
 class WordCleaner:
     def __init__(self, input_queue=None, output_word_counter=None, output_article_counter=None):
         self.input_queue =  middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE) if input_queue is None else input_queue
         self.output_word_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_WORDS_QUEUE) if output_word_counter is None else output_word_counter
         self.output_article_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_ARTICLES_QUEUE) if output_article_counter is None else output_article_counter
+        self.batches = {}
 
-    def _send(self, message):
-        self.output_word_counter.send(message)
-        self.output_article_counter.send(message)
+    def _queue_results(self, result):
+        batch = self.batches.setdefault(result.client, [])
+        batch.append(result)
+        if len(batch) >= BATCH_SIZE:
+            self.flush(result.client)
+
+    def flush(self, client_id):
+        batch = self.batches.get(client_id, [])
+        if batch:
+            payload = partial_results.BatchResult(client_id, batch).to_tlv()
+            self.output_word_counter.send(payload)
+            self.output_article_counter.send(payload)
+            self.batches[client_id] = []
 
     def process_data_message(self, body, ack, nack):
         try:
@@ -43,7 +54,9 @@ class WordCleaner:
 
         if isinstance(result, partial_results.EofResult):
             logging.info("Received EOF")
-            self._send(result.to_tlv())
+            self.flush(result.client)
+            self.output_article_counter.send(result.to_tlv())
+            self.output_word_counter.send(result.to_tlv())
         elif isinstance(result, partial_results.Article):
             article = result
             if article.in_language not in ["en", "fr"]:
@@ -55,7 +68,7 @@ class WordCleaner:
                 out = partial_results.CleanedWords(
                     article.client, article.in_language, article.url, year, words
                 )
-                self._send(out.to_tlv())
+                self._queue_results(out)
         ack()
 
     def handle_sigterm(self, signum, frame):
