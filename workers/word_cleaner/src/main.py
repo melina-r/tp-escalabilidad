@@ -3,7 +3,7 @@ import os
 import re
 import signal
 import sys
-
+import threading
 from nltk.corpus import stopwords
 
 from common import middleware
@@ -18,17 +18,24 @@ BATCH_SIZE = int(os.getenv("CLEANER_BATCH_SIZE", "20"))
 WORD_PATTERN = re.compile(r'\b\w+\b')
 NUMBER_PATTERN = re.compile(r'[+-]?((\d+\.?\d*)|(\.\d+))')
 STOP_WORDS = set(stopwords.words('english')) | set(stopwords.words('french'))
+CLEANER_CONTROL_EXCHANGE = os.getenv("CLEANER_CONTROL_EXCHANGE", "cleaner_control_exchange")
+UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "4"))
 
 def extract_non_stopwords(abstract):
     words = WORD_PATTERN.findall(abstract.lower())
     return [w for w in words if w not in STOP_WORDS and not NUMBER_PATTERN.fullmatch(w)]
 
 class WordCleaner:
-    def __init__(self, input_queue=None, output_word_counter=None, output_article_counter=None):
+    def __init__(self, input_queue=None, output_word_counter=None, output_article_counter=None, eof_exchange=None, eof_publisher=None):
         self.input_queue =  middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE) if input_queue is None else input_queue
         self.output_word_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_WORDS_QUEUE) if output_word_counter is None else output_word_counter
         self.output_article_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_ARTICLES_QUEUE) if output_article_counter is None else output_article_counter
         self.batches = {}
+        self.eof_exchange = eof_exchange or middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, CLEANER_CONTROL_EXCHANGE, ["eof"])
+        self.eof_publisher = eof_publisher or middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, CLEANER_CONTROL_EXCHANGE, ["eof"])
+        self.eof_pending = {}
+        self.eof_seen= {}
+        self.lock = threading.Lock()
 
     def _queue_results(self, result):
         batch = self.batches.setdefault(result.client, [])
@@ -54,9 +61,7 @@ class WordCleaner:
 
         if isinstance(result, partial_results.EofResult):
             logging.info("Received EOF")
-            self.flush(result.client)
-            self.output_article_counter.send(result.to_tlv())
-            self.output_word_counter.send(result.to_tlv())
+            self.eof_publisher.send(result.to_tlv())
         elif isinstance(result, partial_results.Article):
             article = result
             if article.in_language not in ["en", "fr"]:
@@ -71,20 +76,59 @@ class WordCleaner:
                 self._queue_results(out)
         ack()
 
+    def _drain_eof(self):
+        with self.lock:
+            for c_id, n in self.eof_pending.items():
+                self.eof_seen[c_id] = self.eof_seen.get(c_id, 0) + n
+            self.eof_pending.clear()
+            for c_id in [c for c, n in self.eof_seen.items() if n >= UPSTREAM_AMOUNT]:
+                del self.eof_seen[c_id]
+                self._forward_eof(partial_results.EofResult(c_id))
+
+    def eof_receiver(self, body, ack, nack):
+        try:
+            result = partial_results.from_bytes(body)
+            with self.lock:
+                self.eof_pending[result.client] = self.eof_pending.get(result.client, 0) + 1
+                self.input_queue.connection.add_callback_threadsafe(self._drain_eof)
+            ack()
+        except ValueError as e:
+            logging.error(f"Error parsing message: {e}")
+            nack()
+            return
+            
+    def _forward_eof(self, result):
+        logging.info(f"Forwarding EOF for client {result.client}")
+        self.flush(result.client)
+        self.output_article_counter.send(result.to_tlv())
+        self.output_word_counter.send(result.to_tlv())
+
     def handle_sigterm(self, signum, frame):
         """Captura SIGTERM/SIGINT para un Graceful Quit."""
         logging.info(f"[WORD_CLEANER] Señal {signum} recibida. Deteniendo servicios...")
 
         self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
+        self.eof_exchange.connection.add_callback_threadsafe(self.eof_exchange.stop_consuming)
 
     def start(self):
+        t = threading.Thread(
+            target=self.eof_exchange.start_consuming,
+            args=(self.eof_receiver,)
+        )
+        t.start()
         try:
             self.input_queue.start_consuming(self.process_data_message)
         finally:
+            self.eof_exchange.stop_consuming()
+            t.join()
             self.input_queue.close()
+            self.eof_exchange.close()
+            self.eof_publisher.close()
             self.output_word_counter.close()
             self.output_article_counter.close()
 
+
+    
 def main():
     logging.basicConfig(level=logging.INFO)
     logging.info("[WORD_CLEANER] Iniciado correctamente. Esperando conexiones/mensajes...")

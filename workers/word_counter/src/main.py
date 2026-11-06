@@ -14,14 +14,14 @@ INPUT_QUEUE = os.getenv("INPUT_QUEUE", "words_queue")
 AGGREGATION_AMOUNT = int(os.getenv("AGGREGATION_AMOUNT", "2"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "count_aggregation")
 BATCH_SIZE = int(os.getenv("WORD_COUNTER_BATCH_SIZE", "100"))
-
+WORD_CLEANER_AMOUNT = int(os.getenv("WORD_CLEANER_AMOUNT", "1"))
 
 class WordCounter:
     def __init__(self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None):
         if BATCH_SIZE < 1:
             raise ValueError("WORD_COUNTER_BATCH_SIZE must be greater than zero")
-        self.closing = set()
-        self.flushed = set()
+        self.eof_pending = {}
+        self.eof_seen = {}
         self.lock = threading.Lock()
 
         self.eof_exchange = eof_exchange or middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, WORD_COUNTER_CONTROL_EXCHANGE, ["eof"])
@@ -71,13 +71,6 @@ class WordCounter:
         for data_output_exchange in self.data_output_exchange:
             data_output_exchange.send(result.to_tlv())
 
-    def _drain_closing(self):
-        with self.lock:
-            for c_id in list(self.closing):
-                self._process_eof(partial_results.EofResult(c_id))
-                self.flushed.add(c_id)
-                self.closing.remove(c_id)
-
     def process_data_message(self, body, ack, nack):
         try:
             result = partial_results.from_bytes(body)
@@ -88,10 +81,6 @@ class WordCounter:
 
         if isinstance(result, partial_results.EofResult):
             logging.info("Received EOF")
-            self._process_eof(result)
-            with self.lock:
-                self.flushed.add(result.client)
-
             self.eof_publisher.send(result.to_tlv())
 
         elif isinstance(result, partial_results.BatchResult):
@@ -108,6 +97,15 @@ class WordCounter:
         self._drain_closing()
         ack()
 
+    def _drain_closing(self):
+        with self.lock:
+            for c_id, n in self.eof_pending.items():
+                self.eof_seen[c_id] = self.eof_seen.get(c_id, 0) + n
+            self.eof_pending.clear()
+            for c_id in [c for c, n in self.eof_seen.items() if n >= WORD_CLEANER_AMOUNT]:
+                self._process_eof(partial_results.EofResult(c_id))
+                del self.eof_seen[c_id]
+
     def eof_receiver(self, body, ack, nack):
         try:
             result = partial_results.EofResult.from_bytes(body)
@@ -117,12 +115,8 @@ class WordCounter:
             return
 
         with self.lock:
-            if result.client in self.flushed:
-                self.flushed.discard(result.client)
-            else:
-                self.closing.add(result.client)
-                self.input_queue.connection.add_callback_threadsafe(self._drain_closing)
-
+            self.eof_pending[result.client] = self.eof_pending.get(result.client, 0) + 1
+            self.input_queue.connection.add_callback_threadsafe(self._drain_closing)
         ack()
 
 

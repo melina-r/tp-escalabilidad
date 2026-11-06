@@ -159,6 +159,7 @@ class YearFilter:
             ):
                 self._send_output_eof(result)
                 self.control_output_exchange.send(message)
+                self.next_step_queue.send(result.to_tlv())
                 ack()
                 return
 
@@ -166,6 +167,7 @@ class YearFilter:
                 try:
                     self._send_output_eof(result)
                     self.control_output_exchange.send(message)
+                    self.next_step_queue.send(result.to_tlv())
                 except Exception:
                     logging.exception("Error forwarding control EOF")
                     self._schedule_control_ack(nack)

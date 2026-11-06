@@ -124,6 +124,7 @@ services:
       - OUTPUT_WORDS_QUEUE=words_queue
       - OUTPUT_ARTICLES_QUEUE=article_words_queue
       - PYTHONUNBUFFERED=1
+      - UPSTREAM_AMOUNT=4
     deploy:
       replicas: 4
     depends_on:
@@ -144,6 +145,7 @@ services:
       - AGGREGATION_PREFIX=count_aggregation
       - WORD_COUNTER_BATCH_SIZE=${WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
+      - WORD_CLEANER_AMOUNT=4
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -162,6 +164,7 @@ services:
       - AGGREGATION_PREFIX=mean_aggregation
       - ARTICLE_WORD_COUNTER_BATCH_SIZE=${ARTICLE_WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
+      - WORD_CLEANER_AMOUNT=4
     deploy:
       replicas: 2
     depends_on:

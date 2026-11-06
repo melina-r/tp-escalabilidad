@@ -23,7 +23,7 @@ OUTPUTS = {
     4: ("top_words.csv", ["word", "count"]),
     5: ("long_articles.csv", ["url", "word_count"]),
 }
-CLIENT_BATCH_SIZE = int(os.environ.get("CLIENT_BATCH_SIZE", 20))
+CLIENT_BATCH_SIZE = int(os.environ.get("CLIENT_BATCH_SIZE", 100))
 
 
 class Client:
