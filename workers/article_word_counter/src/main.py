@@ -1,11 +1,13 @@
 import logging
+import os
 import signal
 import sys
 import threading
-from common import middleware
-import os
-from common.protocol import partial_results
 from zlib import crc32
+
+from common import middleware
+from common.protocol import partial_results
+from common.utils.logger import setup_logging
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 ARTICLE_WC_CONTROL_EXCHANGE = os.getenv("ARTICLE_WC_CONTROL_EXCHANGE", "control_ex")
@@ -16,6 +18,9 @@ BATCH_SIZE = int(
     os.getenv("ARTICLE_WORD_COUNTER_BATCH_SIZE", os.getenv("BATCH_SIZE", "100"))
 )
 WORD_CLEANER_AMOUNT = int(os.getenv("WORD_CLEANER_AMOUNT", "1"))
+
+setup_logging()
+
 
 class ArticleWordCounter:
     def __init__(self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None):
@@ -76,16 +81,16 @@ class ArticleWordCounter:
         try:
             result = partial_results.from_bytes(body)
         except ValueError as e:
-            logging.error(f"Error parsing message: {e}")
+            logging.error(f"[ARTICLE_WC] Error parsing message: {e}")
             nack()
             return
 
         if isinstance(result, partial_results.EofResult):
-            logging.info("Received EOF")
+            logging.info(f"[ARTICLE_WC] Received EOF for client {result.client}")
             self.eof_publisher.send(result.to_tlv())
 
         elif isinstance(result, partial_results.BatchResult):
-            logging.info("Received cleaned words")
+            logging.info(f"[ARTICLE_WC] Received BatchResult with {len(result.results)} items for client {result.client}")
             for item in result.results:
                 self._process_data(item)
 
@@ -93,7 +98,7 @@ class ArticleWordCounter:
             self._process_data(result)
 
         else:
-            logging.error(f"Unknown message type: {type(result)}")
+            logging.error(f"[ARTICLE_WC] Unknown message type: {type(result)}")
             nack()
             return
 
@@ -104,7 +109,7 @@ class ArticleWordCounter:
         try:
             result = partial_results.EofResult.from_bytes(body)
         except ValueError as e:
-            logging.error(f"Error parsing message: {e}")
+            logging.error(f"[ARTICLE_WC] Error parsing message: {e}")
             nack()
             return
 

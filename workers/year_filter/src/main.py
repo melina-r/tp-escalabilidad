@@ -3,8 +3,11 @@ import os
 import signal
 import threading
 
-from common.middleware.middleware_rabbitmq import MessageMiddlewareExchangeRabbitMQ, MessageMiddlewareQueueRabbitMQ
 from common.middleware.middleware import MessageMiddlewareDisconnectedError
+from common.middleware.middleware_rabbitmq import (
+    MessageMiddlewareExchangeRabbitMQ,
+    MessageMiddlewareQueueRabbitMQ,
+)
 from common.protocol.partial_results import (
     Article,
     BatchResult,
@@ -12,6 +15,7 @@ from common.protocol.partial_results import (
     EofResult,
     from_bytes,
 )
+from common.utils.logger import setup_logging
 
 MOM_HOST = os.environ.get("MOM_HOST", "localhost")
 INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "year_filter_input")
@@ -21,6 +25,9 @@ CONTROL_EXCHANGE = os.environ.get("CONTROL_EXCHANGE", "control_exchange")
 YEAR_FILTER_AMOUNT = int(os.environ.get("YEAR_FILTER_AMOUNT", "1"))
 BATCH_SIZE = int(os.environ.get("YEAR_FILTER_BATCH_SIZE", "100"))
 ID = int(os.environ.get("YEAR_FILTER_ID", os.environ.get("ID", "0")))
+
+setup_logging()
+
 
 class YearFilter:
     def __init__(self, input_queue=None, output_queue=None, next_step_queue=None, control_exchange=None):
@@ -70,20 +77,21 @@ class YearFilter:
         self.output_batches.pop(result.client, None)
 
     def process_data_message(self, message, ack, nack):
+        self.next_step_queue.send(message)
         try:
             input_result = from_bytes(message)
         except ValueError as error:
-            logging.error(f"Error al deserializar el mensaje: {error}")
+            logging.error(f"[YEAR_FILTER] Error al deserializar el mensaje: {error}")
             nack()
             return
 
         if isinstance(input_result, EofResult):
+            logging.info("[YEAR_FILTER] Processing EOF for client %s", input_result.client)
             self._eof_seen_clients.add(input_result.client)
             self._send_output_eof(input_result)
             self.control_output_exchange.send(
                 message,
             )
-            self.next_step_queue.send(input_result.to_tlv())
             ack()
             return
 
@@ -91,10 +99,11 @@ class YearFilter:
         if isinstance(input_result, Article):
             articles = [input_result]
         elif isinstance(input_result, BatchResult):
+            logging.info("[YEAR_FILTER] Processing batch result with %d articles", len(input_result.results))
             articles = input_result.results
         else:
             logging.error(
-                "Unexpected result type in year filter: %s",
+                "[YEAR_FILTER] Unexpected result type in year filter: %s",
                 type(input_result).__name__,
             )
             nack()
@@ -106,7 +115,7 @@ class YearFilter:
             try:
                 year = int(article.date_modified.split("-", 1)[0])
             except (AttributeError, ValueError):
-                logging.error("Invalid date_modified in article: %r", article.date_modified)
+                logging.error("[YEAR_FILTER] Invalid date_modified in article: %r", article.date_modified)
                 # Skip this article and continue processing, no requeue
                 continue
 
@@ -117,14 +126,13 @@ class YearFilter:
                     )
                 )
 
-            self.next_step_queue.send(article.to_tlv())
         ack()
 
     def _recv_eof(self, message, ack, nack):
         try:
             input_result = from_bytes(message)
         except ValueError as error:
-            logging.error(f"Error al deserializar el mensaje: {error}")
+            logging.error(f"[YEAR_FILTER] Error al deserializar el mensaje: {error}")
             nack()
             return
 
@@ -133,23 +141,23 @@ class YearFilter:
             ack()
         else:
             logging.error(
-                "Unexpected result type in EOF handler: %s",
+                "[YEAR_FILTER] Unexpected result type in EOF handler: %s",
                 type(input_result).__name__,
             )
             nack()
 
     def process_control_messsage(self, message, ack, nack):
-        logging.info("Process control message")
+        logging.info("[YEAR_FILTER] Process control message")
         try:
             result = from_bytes(message)
         except Exception:
-            logging.exception("Error deserializing control message")
+            logging.exception("[YEAR_FILTER] Error deserializing control message")
             nack()
             return
 
         if isinstance(result, EofResult):
             if result.client in self._eof_seen_clients:
-                logging.info("EOF already seen for client %s, skipping", result.client)
+                logging.info("[YEAR_FILTER] EOF already seen for client %s, skipping", result.client)
                 ack()
                 return
             self._eof_seen_clients.add(result.client)
@@ -169,7 +177,7 @@ class YearFilter:
                     self.control_output_exchange.send(message)
                     self.next_step_queue.send(result.to_tlv())
                 except Exception:
-                    logging.exception("Error forwarding control EOF")
+                    logging.exception("[YEAR_FILTER] Error forwarding control EOF")
                     self._schedule_control_ack(nack)
                 else:
                     self._schedule_control_ack(ack)
@@ -177,7 +185,7 @@ class YearFilter:
             try:
                 self.input_queue.add_callback_threadsafe(forward_eof)
             except Exception:
-                logging.exception("Could not schedule control EOF processing")
+                logging.exception("[YEAR_FILTER] Could not schedule control EOF processing")
                 nack()
             return
 
@@ -186,12 +194,12 @@ class YearFilter:
     def _schedule_control_ack(self, callback):
         exchange = self.control_input_exchange
         if exchange is None:
-            logging.error("Cannot acknowledge control message: consumer is unavailable")
+            logging.error("[YEAR_FILTER] Cannot acknowledge control message: consumer is unavailable")
             return
         try:
             exchange.add_callback_threadsafe(callback)
         except Exception:
-            logging.exception("Could not schedule control-message acknowledgement")
+            logging.exception("[YEAR_FILTER] Could not schedule control-message acknowledgement")
 
     def _service_publisher_connections(self):
         if self._shutdown_event.is_set():
@@ -206,14 +214,14 @@ class YearFilter:
             except Exception as error:
                 self._runtime_error = error
                 logging.exception(
-                    "Could not service RabbitMQ heartbeats for %s",
+                    "[YEAR_FILTER] Could not service RabbitMQ heartbeats for %s",
                     name,
                 )
                 self._shutdown_event.set()
                 try:
                     self.input_queue.stop_consuming()
                 except Exception:
-                    logging.exception("Could not stop data consumer after heartbeat error")
+                    logging.exception("[YEAR_FILTER] Could not stop data consumer after heartbeat error")
                 return
         try:
             self.input_queue.call_later(
@@ -222,17 +230,17 @@ class YearFilter:
             )
         except Exception as error:
             self._runtime_error = error
-            logging.exception("Could not schedule RabbitMQ heartbeat servicing")
+            logging.exception("[YEAR_FILTER] Could not schedule RabbitMQ heartbeat servicing")
             self._shutdown_event.set()
             try:
                 self.input_queue.stop_consuming()
             except Exception:
-                logging.exception("Could not stop data consumer after heartbeat error")
+                logging.exception("[YEAR_FILTER] Could not stop data consumer after heartbeat error")
 
     def _consume_control(self):
         exchange = None
         try:
-            logging.info("Creating YearFilter control input connection")
+            logging.info("[YEAR_FILTER] Creating YearFilter control input connection")
             exchange = MessageMiddlewareExchangeRabbitMQ(
                 MOM_HOST,
                 CONTROL_EXCHANGE,
@@ -241,21 +249,21 @@ class YearFilter:
             self.control_input_exchange = exchange
             self._control_ready.set()
             if not self._shutdown_event.is_set():
-                logging.info("Starting YearFilter control consumer")
+                logging.info("[YEAR_FILTER] Starting YearFilter control consumer")
                 exchange.start_consuming(self.process_control_messsage)
         except Exception as error:
             self._control_error = error
-            logging.exception("YearFilter control consumer failed")
+            logging.exception("[YEAR_FILTER] YearFilter control consumer failed")
             self._shutdown_event.set()
             try:
                 self.input_queue.stop_consuming()
             except Exception:
-                logging.exception("Could not stop the data consumer after control failure")
+                logging.exception("[YEAR_FILTER] Could not stop the data consumer after control failure")
         finally:
             self._control_ready.set()
             if exchange is not None:
                 self._close_resource(exchange, "control input exchange")
-            logging.info("YearFilter control consumer finished")
+            logging.info("[YEAR_FILTER] YearFilter control consumer finished")
 
     def _stop_control_consumer(self):
         thread = self._control_thread
@@ -269,10 +277,10 @@ class YearFilter:
             self._control_stop_requested = True
         if request_stop and exchange is not None and thread.is_alive():
             try:
-                logging.info("Requesting control consumer interruption")
+                logging.info("[YEAR_FILTER] Requesting control consumer interruption")
                 exchange.stop_consuming()
             except Exception:
-                logging.exception("Could not request control consumer interruption")
+                logging.exception("[YEAR_FILTER] Could not request control consumer interruption")
 
         if thread is not threading.current_thread():
             thread.join()
@@ -281,12 +289,12 @@ class YearFilter:
         if resource is None:
             return
         try:
-            logging.info("Closing YearFilter %s", name)
+            logging.info("[YEAR_FILTER] Closing YearFilter %s", name)
             resource.close()
         except MessageMiddlewareDisconnectedError:
-            logging.warning("YearFilter %s was already disconnected", name)
+            logging.warning("[YEAR_FILTER] YearFilter %s was already disconnected", name)
         except Exception as error:
-            logging.exception("Error closing YearFilter %s", name)
+            logging.exception("[YEAR_FILTER] Error closing YearFilter %s", name)
             self._cleanup_errors.append(error)
 
     def _close_main_resources(self):
@@ -330,21 +338,20 @@ class YearFilter:
                 1.0,
                 self._service_publisher_connections,
             )
-            logging.info("Starting YearFilter data consumer")
             self.input_queue.start_consuming(self.process_data_message)
         except Exception:
-            logging.exception("YearFilter data consumer failed")
+            logging.exception("[YEAR_FILTER] YearFilter data consumer failed")
             raise
         finally:
             self._shutdown_event.set()
             try:
                 self.input_queue.stop_consuming()
             except Exception:
-                logging.exception("Could not stop YearFilter data consumer")
+                logging.exception("[YEAR_FILTER] Could not stop YearFilter data consumer")
             self._stop_control_consumer()
             self._close_main_resources()
             self._data_done.set()
-            logging.info("YearFilter data consumer finished")
+            logging.info("[YEAR_FILTER] YearFilter data consumer finished")
 
         if self._runtime_error is not None:
             raise self._runtime_error
@@ -371,10 +378,10 @@ class YearFilter:
 
         if first_request:
             try:
-                logging.info("Requesting YearFilter data-consumer interruption")
+                logging.info("[YEAR_FILTER] Requesting YearFilter data-consumer interruption")
                 self.input_queue.stop_consuming()
             except Exception:
-                logging.exception("Could not request data-consumer interruption")
+                logging.exception("[YEAR_FILTER] Could not request data-consumer interruption")
             self._stop_control_consumer()
 
         if not started:
@@ -388,26 +395,27 @@ class YearFilter:
         self._raise_cleanup_error()
 
     def handle_sigterm(self, signum, frame):
-        logging.info("Received SIGTERM signal")
+        logging.info("[YEAR_FILTER] Received SIGTERM signal")
         self.stop()
 
 
 def main():
     logging.basicConfig(level=logging.INFO)
     year_filter = YearFilter()
+    logging.info("[YEAR_FILTER] Iniciado correctamente. Esperando conexiones/mensajes...")
     signal.signal(signal.SIGTERM, year_filter.handle_sigterm)
     signal.signal(signal.SIGINT, year_filter.handle_sigterm)
     try:
         year_filter.start()
     except KeyboardInterrupt:
-        logging.info("Year filter stopped by user")
+        logging.info("[YEAR_FILTER] Year filter stopped by user")
     except Exception:
-        logging.exception("Error starting year filter")
+        logging.exception("[YEAR_FILTER] Error starting year filter")
     finally:
         try:
             year_filter.stop()
         except Exception:
-            logging.exception("Error stopping year filter")
+            logging.exception("[YEAR_FILTER] Error stopping year filter")
     return 0
 
 

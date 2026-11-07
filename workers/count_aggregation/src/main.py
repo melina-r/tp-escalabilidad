@@ -4,6 +4,7 @@ import signal
 
 from common import middleware
 from common.protocol import partial_results
+from common.utils.logger import setup_logging
 
 ID = int(os.getenv("ID", "0"))
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
@@ -11,6 +12,8 @@ OUTPUT_QUEUE = os.getenv("OUTPUT_QUEUE", "count_aggregation_queue")
 UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "0"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "count_aggregation")
 BATCH_SIZE = int(os.getenv("COUNT_AGGREGATION_BATCH_SIZE", "100"))
+
+setup_logging()
 
 
 class CountAggregation:
@@ -25,14 +28,12 @@ class CountAggregation:
         self.eof_by_client = {}
 
     def _process_data(self, wc):
-        logging.info(f"[COUNT_AGG] Procesando datos del cliente {wc.client}: {wc.word}")
         key = (wc.client, wc.word)
         self.merged[key] = self.merged.get(
             key, partial_results.WordCount(wc.client, wc.word, 0)
         ) + wc
 
     def _process_eof(self, client_id):
-        logging.info("Received EOF")
         self.eof_by_client[client_id] = self.eof_by_client.get(client_id, 0) + 1
         if self.eof_by_client[client_id] < UPSTREAM_AMOUNT:
             return
@@ -65,9 +66,10 @@ class CountAggregation:
                 isinstance(item, partial_results.WordCount)
                 for item in result.results
             ):
-                logging.error("Batch contains a non-WordCount result")
+                logging.error("[COUNT_AGG] Batch contains a non-WordCount result")
                 nack()
                 return
+            logging.info(f"[COUNT_AGG] Received BatchResult with {len(result.results)} items for client {result.client}")
             for item in result.results:
                 self._process_data(item)
         elif isinstance(result, partial_results.WordCount):
@@ -75,7 +77,7 @@ class CountAggregation:
         elif isinstance(result, partial_results.EofResult):
             self._process_eof(result.client)
         else:
-            logging.error(f"Unknown result type: {type(result)}")
+            logging.error(f"[COUNT_AGG] Unknown result type: {type(result)}")
             nack()
             return
 
@@ -95,6 +97,7 @@ class CountAggregation:
 def main():
     logging.basicConfig(level=logging.INFO)
     aggregation_filter = CountAggregation()
+    logging.info(f"[COUNT_AGG] Starting CountAggregation")
     signal.signal(signal.SIGTERM, aggregation_filter.handle_sigterm)
     signal.signal(signal.SIGINT, aggregation_filter.handle_sigterm)
     aggregation_filter.start()

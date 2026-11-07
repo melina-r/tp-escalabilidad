@@ -1,15 +1,18 @@
-import os
-import logging
 import csv
+import logging
+import os
 import queue
-import socket
 import signal
+import socket
 import threading
 from contextlib import ExitStack
 
-from common.protocol import external_protocol as ext
+from src.parser import cleanup_dataset
 
-INPUT_FILE = os.environ.get("INPUT_FILE", "/app/datasets/wikipedia_articles_small.csv")
+from common.protocol import external_protocol as ext
+from common.utils.logger import setup_logging
+
+INPUT_FILE = os.environ.get("INPUT_FILE", "/app/datasets/wikipedia_small.parquet")
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "/output")
 SERVER_HOST = os.environ.get("SERVER_HOST", "gateway")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
@@ -25,6 +28,7 @@ OUTPUTS = {
 }
 CLIENT_BATCH_SIZE = int(os.environ.get("CLIENT_BATCH_SIZE", 100))
 
+setup_logging()
 
 class Client:
 
@@ -74,9 +78,11 @@ class Client:
             raise TypeError("Expected an ACK message")
 
     def _sender(self, input_file, error_event):
-        logging.info("Sending article records")
+        logging.info("Sending articles from %s", input_file)
+        cleaned_file = cleanup_dataset(input_file)
+        batch_count = 0
         try:
-            with open(input_file) as csvfile:
+            with open(cleaned_file) as csvfile:
                 csv_reader = csv.DictReader(csvfile)
                 batch = []
                 for row in csv_reader:
@@ -92,11 +98,15 @@ class Client:
                     fields = [row[c] for c in ARTICLE_COLS]
                     batch.append(fields)
                     if len(batch) >= CLIENT_BATCH_SIZE:
+                        batch_count += 1
+                        logging.info("Sending batch of %d articles (Batch %d)", len(batch), batch_count)
                         self._send_and_wait(ext.MsgType.ARTICLE_BATCH, batch)
                         batch = []
-                    
+
             if batch:
+                logging.info("Sending final batch of %d articles", len(batch))
                 self._send_and_wait(ext.MsgType.ARTICLE_BATCH, batch)
+                batch = []
             ext.send_msg(self.server_socket, ext.MsgType.END_OF_RECORDS)
             msg_type, _ = self._ack_queue.get()
             if msg_type != ext.MsgType.ACK:
@@ -107,6 +117,7 @@ class Client:
 
     def _receiver(self, error_event):
         logging.info("Receiving results")
+        result_count = {f"{query_id}": 0 for query_id in OUTPUTS}
         try:
             os.makedirs(OUTPUT_DIR, exist_ok=True)
             with ExitStack() as stack:
@@ -130,14 +141,23 @@ class Client:
                     if msg_type == ext.MsgType.END_OF_RECORDS:
                         return
 
-                    if msg_type != ext.MsgType.RESULT:
-                        raise TypeError("Expected a RESULT message")
+                    results = []
+                    if msg_type == ext.MsgType.RESULT_BATCH:
+                        results_status = ", ".join(f"{query}: {count}" for query, count in result_count.items())
+                        logging.info(f"Received results: {results_status}")
+                        results = body
+                    elif msg_type == ext.MsgType.RESULT:
+                        logging.info("Received RESULT message")
+                        results = [body]
+                    else:
+                        raise TypeError("Expected a RESULT or RESULT_BATCH message")
 
-                    query_id, fields = body
-                    logging.info("Received result: %s", query_id)
-                    if query_id not in writers:
-                        raise ValueError(f"Unknown query ID: {query_id}")
-                    writers[query_id].writerow(fields)
+                    for query_id, fields in results:
+                        if query_id not in writers:
+                            raise ValueError(f"Unknown query ID: {query_id}")
+                        result_count[query_id] += 1
+                        writers[query_id].writerow(fields)
+
         except Exception as e:
             error_event.set()
             self._receiver_error = e

@@ -4,10 +4,12 @@ import re
 import signal
 import sys
 import threading
+
 from nltk.corpus import stopwords
 
 from common import middleware
 from common.protocol import partial_results
+from common.utils.logger import setup_logging
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "cleaner_input_queue")
@@ -20,6 +22,9 @@ NUMBER_PATTERN = re.compile(r'[+-]?((\d+\.?\d*)|(\.\d+))')
 STOP_WORDS = set(stopwords.words('english')) | set(stopwords.words('french'))
 CLEANER_CONTROL_EXCHANGE = os.getenv("CLEANER_CONTROL_EXCHANGE", "cleaner_control_exchange")
 UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "4"))
+
+setup_logging()
+
 
 def extract_non_stopwords(abstract):
     words = WORD_PATTERN.findall(abstract.lower())
@@ -55,15 +60,24 @@ class WordCleaner:
         try:
             result = partial_results.from_bytes(body)
         except ValueError as e:
-            logging.error(f"Error parsing message: {e}")
+            logging.error(f"[WORD_CLEANER] Error parsing message: {e}")
             nack()
             return
 
+        articles = []
         if isinstance(result, partial_results.EofResult):
-            logging.info("Received EOF")
+            logging.info(f"[WORD_CLEANER] Received EOF for client {result.client}")
             self.eof_publisher.send(result.to_tlv())
         elif isinstance(result, partial_results.Article):
-            article = result
+            articles = [result]
+        elif isinstance(result, partial_results.BatchResult):
+            articles = result.results
+        else:
+            logging.error(f"[WORD_CLEANER] Unexpected result type: {type(result)}")
+            nack()
+            return
+
+        for article in articles:
             if article.in_language not in ["en", "fr"]:
                 ack()
                 return
@@ -74,6 +88,7 @@ class WordCleaner:
                     article.client, article.in_language, article.url, year, words
                 )
                 self._queue_results(out)
+
         ack()
 
     def _drain_eof(self):
@@ -93,10 +108,10 @@ class WordCleaner:
                 self.input_queue.connection.add_callback_threadsafe(self._drain_eof)
             ack()
         except ValueError as e:
-            logging.error(f"Error parsing message: {e}")
+            logging.error(f"[WORD_CLEANER] Error parsing message: {e}")
             nack()
             return
-            
+
     def _forward_eof(self, result):
         logging.info(f"Forwarding EOF for client {result.client}")
         self.flush(result.client)
@@ -131,7 +146,7 @@ class WordCleaner:
         try:
             self.input_queue.call_later(0.1, self._service_publishers)
             self.input_queue.start_consuming(self.process_data_message)
-            
+
         finally:
             self.eof_exchange.stop_consuming()
             t.join()
@@ -142,7 +157,7 @@ class WordCleaner:
             self.output_article_counter.close()
 
 
-    
+
 def main():
     logging.basicConfig(level=logging.INFO)
     logging.info("[WORD_CLEANER] Iniciado correctamente. Esperando conexiones/mensajes...")

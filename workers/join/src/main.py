@@ -12,6 +12,9 @@ from common.protocol.partial_results import (
     WordCount,
     from_bytes,
 )
+from common.utils.logger import setup_logging
+
+setup_logging()
 
 running = True
 
@@ -48,6 +51,7 @@ class Join:
                 logging.error("[JOIN] Batch contains a non-WordCount result")
                 nack()
                 return
+            logging.info(f"[JOIN] Received BatchResult with {len(result.results)} items for client {result.client}")
             word_counts = result.results
         elif isinstance(result, WordCount):
             word_counts = [result]
@@ -137,6 +141,7 @@ class Join:
 def main():
     logging.basicConfig(level=logging.INFO)
     join = Join()
+    logging.info("[JOIN] Iniciado correctamente. Esperando conexiones/mensajes...")
     signal.signal(signal.SIGTERM, join.handle_sigterm)
     signal.signal(signal.SIGINT, join.handle_sigterm)
     try:

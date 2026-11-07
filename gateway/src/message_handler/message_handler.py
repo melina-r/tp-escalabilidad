@@ -9,19 +9,11 @@ from common.protocol.partial_results import (
     Top20,
 )
 
-ARTICLE_FIELD_COUNT = 6
-
-
 class MessageHandler:
     def __init__(self, client_id="client_1"):
         self.id = client_id
 
-    def parse_article(self, fields: list[str]) -> Article:
-        if len(fields) != ARTICLE_FIELD_COUNT:
-            raise ValueError(
-                f"Expected {ARTICLE_FIELD_COUNT} article fields, got {len(fields)}"
-            )
-
+    def parse_article(self, fields: list[str], first_msg=False) -> Article:
         abstract, date_created, date_modified, in_language, name, url = fields
         return Article(
             client=self.id,

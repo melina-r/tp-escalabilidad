@@ -4,12 +4,15 @@ import signal
 
 from common import middleware
 from common.protocol import partial_results
+from common.utils.logger import setup_logging
 
 ID = int(os.getenv("ID", "0"))
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 OUTPUT_QUEUE = os.getenv("OUTPUT_QUEUE", "mean_aggregation_queue")
 UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "0"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
+
+setup_logging()
 
 
 class MeanAggregation:
@@ -22,7 +25,6 @@ class MeanAggregation:
         self.eof_by_client = {}
 
     def _process_data(self, rec):
-        logging.info(f"[MEAN_AGG] Procesando datos del cliente {rec.client}: {rec.word_count}")
         state = self.state.setdefault(rec.client, {"sum": 0, "n": 0, "buffer": []})
         if rec.year <= 2020:
             state["sum"] += rec.word_count
@@ -63,6 +65,7 @@ class MeanAggregation:
                 logging.error("Batch contains a non-ArticleWordCount result")
                 nack()
                 return
+            logging.info(f"[MEAN_AGG] Received BatchResult with {len(result.results)} items for client {result.client}")
             for item in result.results:
                 self._process_data(item)
         elif isinstance(result, partial_results.ArticleWordCount):
@@ -90,6 +93,7 @@ class MeanAggregation:
 def main():
     logging.basicConfig(level=logging.INFO)
     aggregation_filter = MeanAggregation()
+    logging.info(f"[MEAN_AGG] Starting MeanAggregation")
     signal.signal(signal.SIGTERM, aggregation_filter.handle_sigterm)
     signal.signal(signal.SIGINT, aggregation_filter.handle_sigterm)
     aggregation_filter.start()

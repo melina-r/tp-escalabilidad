@@ -10,6 +10,7 @@ class MsgType:
     ACK = 3
     END_OF_RECORDS = 4
     ARTICLE_BATCH = 5
+    RESULT_BATCH = 6
 
 
 def serialize_uint32(u):
@@ -77,6 +78,15 @@ def _recv_result(socket):
     fields = [_recv_string(socket) for _ in range(field_count)]
     return query_id, fields
 
+def _recv_result_batch(socket):
+    # CANT_RESULTS | RESULT_1 | RESULT_2 | ... | RESULT_N
+    batch_size = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
+    results = []
+    for _ in range(batch_size):
+        query_id, fields = _recv_result(socket)
+        results.append((query_id, fields))
+    return results
+
 
 def _recv_empty(socket):
     return None
@@ -88,6 +98,7 @@ RECV_MSG_HANDLERS = {
     MsgType.ACK: _recv_empty,
     MsgType.END_OF_RECORDS: _recv_empty,
     MsgType.ARTICLE_BATCH: _recv_article_batch,
+    MsgType.RESULT_BATCH: _recv_result_batch,
 }
 
 
@@ -118,6 +129,11 @@ def _send_result(socket, query_id, fields):
     for field in fields:
         _send_string(socket, field)
 
+def _send_result_batch(socket, results):
+    socket.sendall(serialize_uint32(MsgType.RESULT_BATCH))
+    socket.sendall(serialize_uint32(len(results)))
+    for query_id, fields in results:
+        _send_result(socket, query_id, fields)
 
 def _send_ack(socket):
     socket.sendall(serialize_uint32(MsgType.ACK))
@@ -133,6 +149,7 @@ SEND_MSG_HANDLERS = {
     MsgType.RESULT: _send_result,
     MsgType.ACK: _send_ack,
     MsgType.END_OF_RECORDS: _send_end_of_records,
+    MsgType.RESULT_BATCH: _send_result_batch,
 }
 
 

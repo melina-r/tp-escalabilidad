@@ -7,6 +7,7 @@ from zlib import crc32
 
 from common import middleware
 from common.protocol import partial_results
+from common.utils.logger import setup_logging
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 WORD_COUNTER_CONTROL_EXCHANGE = os.getenv("WORD_COUNTER_CONTROL_EXCHANGE", "control_ex")
@@ -15,6 +16,9 @@ AGGREGATION_AMOUNT = int(os.getenv("AGGREGATION_AMOUNT", "2"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "count_aggregation")
 BATCH_SIZE = int(os.getenv("WORD_COUNTER_BATCH_SIZE", "100"))
 WORD_CLEANER_AMOUNT = int(os.getenv("WORD_CLEANER_AMOUNT", "1"))
+
+setup_logging()
+
 
 class WordCounter:
     def __init__(self, output_queue=None, eof_exchange=None, eof_publisher=None, input_queue=None):
@@ -75,22 +79,22 @@ class WordCounter:
         try:
             result = partial_results.from_bytes(body)
         except ValueError as e:
-            logging.error(f"Error parsing message: {e}")
+            logging.error(f"[WORD_COUNTER] Error parsing message: {e}")
             nack()
             return
 
         if isinstance(result, partial_results.EofResult):
-            logging.info("Received EOF")
+            logging.info(f"[WORD_COUNTER] Received EOF for client {result.client}")
             self.eof_publisher.send(result.to_tlv())
 
         elif isinstance(result, partial_results.BatchResult):
-            logging.info("Received cleaned words")
+            logging.info(f"[WORD_COUNTER] Received BatchResult with {len(result.results)} items for client {result.client}")
             for item in result.results:
                 self._process_data(item)
         elif isinstance(result, partial_results.CleanedWords):
             self._process_data(result)
         else:
-            logging.error(f"Unknown message type: {type(result)}")
+            logging.error(f"[WORD_COUNTER] Unknown message type: {type(result)}")
             nack()
             return
 
@@ -110,7 +114,7 @@ class WordCounter:
         try:
             result = partial_results.EofResult.from_bytes(body)
         except ValueError as e:
-            logging.error(f"Error parsing message: {e}")
+            logging.error(f"[WORD_COUNTER] Error parsing message: {e}")
             nack()
             return
 
