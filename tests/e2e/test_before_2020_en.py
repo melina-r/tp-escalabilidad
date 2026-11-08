@@ -19,36 +19,25 @@ import socket
 
 from common.protocol import external_protocol as ext
 
+ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
 
 def test_before_2020_en():
     articles = [
         # Debe aparecer
-        [
-            "An article abstract",
-            "2019-01-01",
-            "2020-06-11 11:02:31",
-            "en",
-            "English article",
-            "https://example.com/valid",
-        ],
+        list(zip(ARTICLE_COLS, [
+            "An article abstract", "2019-01-01", "2020-06-11 11:02:31",
+            "en", "English article", "https://example.com/valid",
+        ])),
         # No debe aparecer: año posterior a 2020
-        [
-            "Another article abstract",
-            "2021-01-01",
-            "2021-06-11 11:02:31",
-            "en",
-            "Recent article",
-            "https://example.com/too-new",
-        ],
+        list(zip(ARTICLE_COLS, [
+            "Another article abstract", "2021-01-01", "2021-06-11 11:02:31",
+            "en", "Recent article", "https://example.com/too-new",
+        ])),
         # No debe aparecer: idioma incorrecto
-        [
-            "Un resumen",
-            "2019-01-01",
-            "2019-06-11 11:02:31",
-            "es",
-            "Artículo en español",
-            "https://example.com/wrong-language",
-        ],
+        list(zip(ARTICLE_COLS, [
+            "Un resumen", "2019-01-01", "2019-06-11 11:02:31",
+            "es", "Artículo en español", "https://example.com/wrong-language",
+        ])),
     ]
 
     results = []

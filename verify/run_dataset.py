@@ -6,7 +6,7 @@ import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
-
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASETS_DIR = ROOT / "datasets"
@@ -73,7 +73,11 @@ def run_compose(command, *, env=None):
 
 
 def main():
-    dataset_names = sorted(path.name for path in DATASETS_DIR.glob("*.csv"))
+    dataset_names = sorted(
+        path.name
+        for path in DATASETS_DIR.iterdir()
+        if path.is_dir() or path.suffix in (".csv", ".parquet")
+    )
     parser = argparse.ArgumentParser(
         description="Ejecuta el pipeline para un dataset y verifica sus CSV de salida."
     )
@@ -113,6 +117,8 @@ def main():
             "-f",
             "client/docker-compose.yaml",
         ]
+        print(f"Ejecutando el cliente con {dataset.name}...")
+        start = time.monotonic()
         run_compose(
             client_compose
             + [
@@ -124,6 +130,8 @@ def main():
             ],
             env=client_env,
         )
+        end = time.monotonic()
+        print(f"Tiempo de ejecución: {end - start:.2f} segundos")
 
         errors = compare_outputs(dataset, temp_output_path)
         if errors:

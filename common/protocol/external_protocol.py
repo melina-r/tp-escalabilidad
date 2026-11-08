@@ -9,6 +9,7 @@ class MsgType:
     RESULT = 2
     ACK = 3
     END_OF_RECORDS = 4
+    ARTICLE_BATCH = 5
 
 
 def serialize_uint32(u):
@@ -61,11 +62,13 @@ def _send_string(socket, s):
     data = serialize_string(s)
     socket.sendall(serialize_uint32(len(data)) + data)
 
-
 def _recv_article(socket):
     field_count = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
-    return [_recv_string(socket) for _ in range(field_count)]
+    return [(_recv_string(socket), _recv_string(socket)) for _ in range(field_count)]
 
+def _recv_article_batch(socket):
+    batch_size = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
+    return [_recv_article(socket) for _ in range(batch_size)]
 
 def _recv_result(socket):
     query_id = deserialize_query_id(_recv_sized(socket, QUERY_ID_SIZE))
@@ -83,6 +86,7 @@ RECV_MSG_HANDLERS = {
     MsgType.RESULT: _recv_result,
     MsgType.ACK: _recv_empty,
     MsgType.END_OF_RECORDS: _recv_empty,
+    MsgType.ARTICLE_BATCH: _recv_article_batch,
 }
 
 
@@ -91,13 +95,21 @@ def recv_msg(socket):
     msg_handler = RECV_MSG_HANDLERS[msg_type]
     return (msg_type, msg_handler(socket))
 
+def _send_article_payload(socket, fields):
+    socket.sendall(serialize_uint32(len(fields)))
+    for name, value in fields:
+        _send_string(socket, name)
+        _send_string(socket, value)
 
 def _send_article(socket, fields):
     socket.sendall(serialize_uint32(MsgType.ARTICLE))
-    socket.sendall(serialize_uint32(len(fields)))
-    for field in fields:
-        _send_string(socket, field)
+    _send_article_payload(socket, fields)
 
+def _send_article_batch(socket, fields_list):
+    socket.sendall(serialize_uint32(MsgType.ARTICLE_BATCH))
+    socket.sendall(serialize_uint32(len(fields_list)))
+    for fields in fields_list:
+        _send_article_payload(socket, fields)
 
 def _send_result(socket, query_id, fields):
     socket.sendall(serialize_uint32(MsgType.RESULT))
@@ -105,7 +117,6 @@ def _send_result(socket, query_id, fields):
     socket.sendall(serialize_uint32(len(fields)))
     for field in fields:
         _send_string(socket, field)
-
 
 def _send_ack(socket):
     socket.sendall(serialize_uint32(MsgType.ACK))
@@ -117,6 +128,7 @@ def _send_end_of_records(socket):
 
 SEND_MSG_HANDLERS = {
     MsgType.ARTICLE: _send_article,
+    MsgType.ARTICLE_BATCH: _send_article_batch,
     MsgType.RESULT: _send_result,
     MsgType.ACK: _send_ack,
     MsgType.END_OF_RECORDS: _send_end_of_records,

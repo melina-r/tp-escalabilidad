@@ -51,6 +51,49 @@ def parse_year(date_modified):
         return None
 
 
+def _parse_language(value):
+    if isinstance(value, dict):
+        return value.get("identifier") or ""
+    return "" if value is None else str(value)
+
+
+GENERATOR_COLUMNS = ["abstract", "date_modified", "in_language", "url"]
+
+
+def _iter_parquet_rows(path):
+    import pyarrow.parquet as pq
+
+    for record_batch in pq.ParquetFile(path).iter_batches(columns=GENERATOR_COLUMNS):
+        for row in record_batch.to_pylist():
+            yield {
+                "abstract": "" if row.get("abstract") is None else str(row["abstract"]),
+                "date_modified": "" if row.get("date_modified") is None else str(row["date_modified"]),
+                "in_language": _parse_language(row.get("in_language")),
+                "url": "" if row.get("url") is None else str(row["url"]),
+            }
+
+
+def iter_dataset_rows(input_path):
+    input_path = Path(input_path)
+    if input_path.is_dir():
+        paths = sorted(input_path.glob("*.parquet"))
+        for i, path in enumerate(paths, 1):
+            print(f"[{i}/{len(paths)}] Leyendo {path.name}...", flush=True)
+            yield from _iter_parquet_rows(path)
+    elif input_path.suffix == ".parquet":
+        yield from _iter_parquet_rows(input_path)
+    else:
+        with input_path.open(encoding="utf-8-sig", newline="") as csv_file:
+            reader = csv.DictReader(csv_file)
+            missing = REQUIRED_COLUMNS - set(reader.fieldnames or [])
+            if missing:
+                raise ValueError(
+                    f"{input_path} no contiene las columnas requeridas: "
+                    f"{', '.join(sorted(missing))}"
+                )
+            yield from reader
+
+
 def write_csv(path, header, rows):
     with path.open("w", encoding="utf-8", newline="") as csv_file:
         writer = csv.writer(csv_file)
@@ -73,38 +116,28 @@ def generate_expected_outputs(input_path, output_dir=None):
     historical_article_count = 0
     recent_articles = []
 
-    with input_path.open(encoding="utf-8-sig", newline="") as csv_file:
-        reader = csv.DictReader(csv_file)
-        columns = set(reader.fieldnames or [])
-        missing_columns = REQUIRED_COLUMNS - columns
-        if missing_columns:
-            raise ValueError(
-                f"{input_path} no contiene las columnas requeridas: "
-                f"{', '.join(sorted(missing_columns))}"
-            )
+    for row in iter_dataset_rows(input_path):
+        language = row["in_language"]
+        year = parse_year(row["date_modified"])
+        if year is None:
+            continue
 
-        for row in reader:
-            language = row["in_language"]
-            year = parse_year(row["date_modified"])
-            if year is None:
-                continue
+        if language == "en" and year <= 2020:
+            historical_rows.append((row["url"], row["date_modified"]))
 
-            if language == "en" and year <= 2020:
-                historical_rows.append((row["url"], row["date_modified"]))
+        abstract = row["abstract"] or ""
+        if language not in words_by_language or not abstract:
+            continue
 
-            abstract = row["abstract"] or ""
-            if language not in words_by_language or not abstract:
-                continue
+        words = set(extract_non_stopwords(abstract, stop_words))
+        word_counts.update(words)
+        words_by_language[language].update(words)
 
-            words = set(extract_non_stopwords(abstract, stop_words))
-            word_counts.update(words)
-            words_by_language[language].update(words)
-
-            if year <= 2020:
-                historical_word_total += len(words)
-                historical_article_count += 1
-            else:
-                recent_articles.append((row["url"], len(words)))
+        if year <= 2020:
+            historical_word_total += len(words)
+            historical_article_count += 1
+        else:
+            recent_articles.append((row["url"], len(words)))
 
     shared_words = sorted(words_by_language["en"] & words_by_language["fr"])
     top_words = sorted(word_counts.items(), key=lambda item: (-item[1], item[0]))[:20]

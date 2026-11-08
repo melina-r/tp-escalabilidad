@@ -1,28 +1,30 @@
 import os
 import logging
+import json
 import csv
+import glob
 import queue
 import socket
 import signal
 import threading
 from contextlib import ExitStack
+import pyarrow.parquet as pq
 
 from common.protocol import external_protocol as ext
+from common.utils.logger import setup_logging
 
-INPUT_FILE = os.environ.get("INPUT_FILE", "/app/datasets/wikipedia_articles_small.csv")
+INPUT_FILE = os.environ.get("INPUT_FILE", "/app/datasets/wikipedia_articles_small.parquet")
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "/output")
 SERVER_HOST = os.environ.get("SERVER_HOST", "gateway")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
 
-# El orden tiene que coincidir con ARTICLE_FIELD_ORDER del protocolo interno.
-# TODO: ajustar a las columnas reales del dataset.
-ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
 OUTPUTS = {
     1: ("urls_before_2020_en.csv", ["url", "date_modified"]),
     3: ("shared_words.csv", ["word"]),
     4: ("top_words.csv", ["word", "count"]),
     5: ("long_articles.csv", ["url", "word_count"]),
 }
+CLIENT_BATCH_SIZE = int(os.environ.get("CLIENT_BATCH_SIZE", 500))
 
 
 class Client:
@@ -66,26 +68,54 @@ class Client:
             signal.signal(signum, previous_handler)
         self._signal_handlers.clear()
 
-    def _sender(self, input_file, error_event):
+    def _send_and_wait(self, msg_type, *args):
+        ext.send_msg(self.server_socket, msg_type, *args)
+        msg_type, _ = self._ack_queue.get()
+        if msg_type != ext.MsgType.ACK:
+            raise TypeError("Expected an ACK message")
+
+    def _serialize_value(self, value):
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (dict, list, tuple)):
+            return json.dumps(value, ensure_ascii=False, default=str)
+        return str(value)
+        
+    def _sender(self, input_path, error_event):
+        if os.path.isdir(input_path):
+            paths = sorted(glob.glob(os.path.join(input_path, "*.parquet")))
+            total_gb = sum(os.path.getsize(p) for p in paths) / 1e9
+            done_gb = 0.0
+            logging.info("Dataset: %d archivos, %.2f GB", len(paths), total_gb)
+        else:
+            paths = [input_path]
+            total_gb = os.path.getsize(paths[0]) / 1e9
+            done_gb = 0.0
+            logging.info("Dataset: 1 archivo, %.2f GB", total_gb)
         logging.info("Sending article records")
         try:
-            with open(input_file) as csvfile:
-                csv_reader = csv.DictReader(csvfile)
-                for row in csv_reader:
+            if os.path.isdir(input_path):
+                paths = sorted(glob.glob(os.path.join(input_path, "*.parquet")))
+            else:
+                paths = [input_path]
+            
+            for i, path in enumerate(paths, 1):
+                logging.info(f"Processing {path}")
+                done_gb += os.path.getsize(path) / 1e9
+                logging.info("[%d/%d] %.2f/%.2f GB (%.0f%%)", i, len(paths), done_gb, total_gb, done_gb / total_gb * 100)
+                parquet_file = pq.ParquetFile(path)
+                for record_batch in parquet_file.iter_batches(
+                    batch_size=CLIENT_BATCH_SIZE,
+                ):
                     if error_event.is_set():
                         return
-                    missing_columns = [
-                        column for column in ARTICLE_COLS if column not in row
+                    batch = [
+                        [(k, self._serialize_value(v)) for k, v in row.items()]
+                        for row in record_batch.to_pylist()
                     ]
-                    if missing_columns:
-                        raise ValueError(
-                            f"Input CSV is missing columns: {', '.join(missing_columns)}"
-                        )
-                    fields = [row[c] for c in ARTICLE_COLS]
-                    ext.send_msg(self.server_socket, ext.MsgType.ARTICLE, fields)
-                    msg_type, _ = self._ack_queue.get()
-                    if msg_type != ext.MsgType.ACK:
-                        raise TypeError("Expected an ACK message")
+                    self._send_and_wait(ext.MsgType.ARTICLE_BATCH, batch)
 
             ext.send_msg(self.server_socket, ext.MsgType.END_OF_RECORDS)
             msg_type, _ = self._ack_queue.get()
@@ -157,7 +187,7 @@ class Client:
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     client = Client()
 
     try:

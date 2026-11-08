@@ -9,6 +9,8 @@ from message_handler import MessageHandler
 
 from common.middleware import MessageMiddlewareQueueRabbitMQ
 from common.protocol import external_protocol as ext
+from common.protocol.partial_results import BatchResult
+from common.utils.logger import setup_logging
 
 SERVER_HOST = os.environ.get("SERVER_HOST", "0.0.0.0")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
@@ -17,6 +19,7 @@ INPUT_QUEUE = os.environ["INPUT_QUEUE"]
 OUTPUT_QUEUE = os.environ["OUTPUT_QUEUE"]
 YEAR_FILTER_AMOUNT = int(os.environ.get("YEAR_FILTER_AMOUNT", 1))
 QUERY_COUNT = int(os.environ.get("QUERY_COUNT", YEAR_FILTER_AMOUNT + 2))
+BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 100))
 
 
 def handle_client_request(sock_fd, client_id, shutdown_event, send_lock):
@@ -25,21 +28,37 @@ def handle_client_request(sock_fd, client_id, shutdown_event, send_lock):
     handler = MessageHandler(client_id=client_id)
     input_queue = None
     try:
+        batch = []
         input_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
         while not shutdown_event.is_set():
             msg_type, body = ext.recv_msg(client_socket)
 
             if msg_type == ext.MsgType.ARTICLE:
-                input_queue.send(handler.parse_article(body).to_tlv())
+                batch.append(handler.parse_article(body))
+                if len(batch) >= BATCH_SIZE:
+                    input_queue.send(BatchResult(client_id, batch).to_tlv())
+                    batch.clear()
                 with send_lock:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
                 continue
 
             if msg_type == ext.MsgType.END_OF_RECORDS:
+                if batch:
+                    input_queue.send(BatchResult(client_id, batch).to_tlv())
                 input_queue.send(handler.create_eof().to_tlv())
                 with send_lock:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
                 return
+            
+            if msg_type == ext.MsgType.ARTICLE_BATCH:
+                for fields in body:                      # body = list[list[str]]
+                    batch.append(handler.parse_article(fields))
+                    if len(batch) >= BATCH_SIZE:
+                        input_queue.send(BatchResult(client_id, batch).to_tlv())
+                        batch.clear()
+                with send_lock:
+                    ext.send_msg(client_socket, ext.MsgType.ACK)
+                continue 
 
             raise ValueError(f"Unexpected client message type: {msg_type}")
     except OSError:
@@ -126,7 +145,7 @@ def main():
     except RuntimeError:
         pass
 
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     manager = multiprocessing.Manager()
     server_shutdown_event = manager.Event()
 

@@ -25,6 +25,14 @@ def article_word_counter_setup():
     return worker, output_queue, ack_handler
 
 
+def drive_eof(worker, client_id):
+    """Simula el flujo completo de EOF: data broadcast + control + drain."""
+    tlv = EofResult(client_id).to_tlv()
+    worker.process_data_message(tlv, lambda: None, lambda: None)
+    worker.eof_receiver(tlv, lambda: None, lambda: None)
+    worker.input_queue.connection.run_callbacks()
+
+
 def test_article_word_counter_counts_words_correctly(article_word_counter_setup):
     worker, output_queue, ack_handler = article_word_counter_setup
 
@@ -92,9 +100,7 @@ def test_article_word_counter_publishes_batch_before_eof(article_word_counter_se
         words=["one", "two"],
     )
     worker.process_data_message(cleaned.to_tlv(), ack_handler.ack, ack_handler.nack)
-    worker.process_data_message(
-        EofResult("client_1").to_tlv(), ack_handler.ack, ack_handler.nack
-    )
+    drive_eof(worker, "client_1")
 
     messages = output_queue.sent_objects
     assert isinstance(messages[0], BatchResult)

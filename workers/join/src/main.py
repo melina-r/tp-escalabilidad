@@ -12,6 +12,7 @@ from common.protocol.partial_results import (
     WordCount,
     from_bytes,
 )
+from common.utils.logger import setup_logging
 
 running = True
 
@@ -100,7 +101,7 @@ class Join:
 
         # Consulta 4: Top 20 palabras más frecuentes por idioma
         top_20_words = sorted(
-            words.values(), key=lambda wc: wc.count, reverse=True
+            words.values(), key=lambda wc: (-wc.count, wc.word)
         )[:20]
         logging.info(f"[JOIN] flush for {client_id}: {[w.word for w in top_20_words]}")
         # Enviar resultados al output_queue
@@ -135,7 +136,7 @@ class Join:
 
 
 def main():
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     join = Join()
     signal.signal(signal.SIGTERM, join.handle_sigterm)
     signal.signal(signal.SIGINT, join.handle_sigterm)

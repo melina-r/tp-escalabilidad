@@ -20,11 +20,14 @@ import pytest
 from common.protocol.partial_results import Article, CleanedWords, EofResult
 from tests.utils.fakes import FakeAckHandler, FakeQueue
 from workers.word_cleaner.src.main import WordCleaner
+import workers.word_cleaner.src.main as cleaner_main
 
 
 @pytest.fixture
-def word_cleaner_setup():
+def word_cleaner_setup(monkeypatch):
     """Fixture que crea las colas fake y la instancia de WordCleaner."""
+    monkeypatch.setattr(cleaner_main, "BATCH_SIZE", 1)
+    monkeypatch.setattr(cleaner_main, "UPSTREAM_AMOUNT", 1)
     word_counter_queue = FakeQueue()
     article_word_counter_queue = FakeQueue()
     ack_handler = FakeAckHandler()
@@ -33,6 +36,8 @@ def word_cleaner_setup():
         input_queue=FakeQueue(),
         output_word_counter=word_counter_queue,
         output_article_counter=article_word_counter_queue,
+        eof_exchange=FakeQueue(),
+        eof_publisher=FakeQueue(),
     )
     return worker, word_counter_queue, article_word_counter_queue, ack_handler
 
@@ -59,7 +64,7 @@ def test_word_cleaner_english_stopwords_and_lowercasing(word_cleaner_setup):
     assert len(word_counter_q.sent_objects) == 1
     assert len(article_word_counter_q.sent_objects) == 1
 
-    result = word_counter_q.sent_objects[0]
+    result = word_counter_q.sent_objects[0].results[0]
     assert isinstance(result, CleanedWords)
     assert result.client == "client_1"
     assert result.in_language == "en"
@@ -89,7 +94,7 @@ def test_word_cleaner_french_stopwords_and_lowercasing(word_cleaner_setup):
     assert len(word_counter_q.sent_objects) == 1
     assert len(article_word_counter_q.sent_objects) == 1
 
-    result = word_counter_q.sent_objects[0]
+    result = word_counter_q.sent_objects[0].results[0]
     assert isinstance(result, CleanedWords)
     assert result.client == "client_1"
     assert result.in_language == "fr"
@@ -119,7 +124,7 @@ def test_word_cleaner_numbers_are_filtered_out(word_cleaner_setup):
     assert len(word_counter_q.sent_objects) == 1
     assert len(article_word_counter_q.sent_objects) == 1
 
-    result = word_counter_q.sent_objects[0]
+    result = word_counter_q.sent_objects[0].results[0]
     assert isinstance(result, CleanedWords)
     assert result.client == "client_1"
     assert result.in_language == "en"
@@ -149,7 +154,7 @@ def test_word_duplicates_are_not_removed(word_cleaner_setup):
     assert len(word_counter_q.sent_objects) == 1
     assert len(article_word_counter_q.sent_objects) == 1
 
-    result = word_counter_q.sent_objects[0]
+    result = word_counter_q.sent_objects[0].results[0]
     assert isinstance(result, CleanedWords)
     assert result.client == "client_1"
     assert result.in_language == "en"
@@ -189,11 +194,18 @@ def test_word_cleaner_eof_propagation(word_cleaner_setup):
 
     eof_msg = EofResult(client="client_1")
 
+    # El data EOF solo se broadcastea al control exchange
     worker.process_data_message(
         body=eof_msg.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
-
     assert ack_handler.acked is True
+    assert len(word_counter_q.sent_objects) == 0
+    assert len(worker.eof_publisher.sent_objects) == 1
+
+    # Al llegar el EOF por control (UPSTREAM_AMOUNT=1), cada réplica flushea y emite
+    worker.eof_receiver(eof_msg.to_tlv(), ack_handler.ack, ack_handler.nack)
+    worker.input_queue.connection.run_callbacks()
+
     assert len(word_counter_q.sent_objects) == 1
     assert len(article_word_counter_q.sent_objects) == 1
     assert isinstance(word_counter_q.sent_objects[0], EofResult)
