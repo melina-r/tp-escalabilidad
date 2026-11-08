@@ -84,6 +84,16 @@ class Client:
         return str(value)
         
     def _sender(self, input_path, error_event):
+        if os.path.isdir(input_path):
+            paths = sorted(glob.glob(os.path.join(input_path, "*.parquet")))
+            total_gb = sum(os.path.getsize(p) for p in paths) / 1e9
+            done_gb = 0.0
+            logging.info("Dataset: %d archivos, %.2f GB", len(paths), total_gb)
+        else:
+            paths = [input_path]
+            total_gb = os.path.getsize(paths[0]) / 1e9
+            done_gb = 0.0
+            logging.info("Dataset: 1 archivo, %.2f GB", total_gb)
         logging.info("Sending article records")
         try:
             if os.path.isdir(input_path):
@@ -91,8 +101,10 @@ class Client:
             else:
                 paths = [input_path]
             
-            for path in paths:
+            for i, path in enumerate(paths, 1):
                 logging.info(f"Processing {path}")
+                done_gb += os.path.getsize(path) / 1e9
+                logging.info("[%d/%d] %.2f/%.2f GB (%.0f%%)", i, len(paths), done_gb, total_gb, done_gb / total_gb * 100)
                 parquet_file = pq.ParquetFile(path)
                 for record_batch in parquet_file.iter_batches(
                     batch_size=CLIENT_BATCH_SIZE,
