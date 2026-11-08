@@ -1,0 +1,16 @@
+# Datasets (montados como volumen en runtime, no se bakean)
+datasets/
+
+# Output de corridas
+output/
+
+# Entorno local
+.venv/
+
+# Git
+.git/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/

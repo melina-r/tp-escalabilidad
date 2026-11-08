@@ -57,10 +57,13 @@ def _parse_language(value):
     return "" if value is None else str(value)
 
 
+GENERATOR_COLUMNS = ["abstract", "date_modified", "in_language", "url"]
+
+
 def _iter_parquet_rows(path):
     import pyarrow.parquet as pq
 
-    for record_batch in pq.ParquetFile(path).iter_batches():
+    for record_batch in pq.ParquetFile(path).iter_batches(columns=GENERATOR_COLUMNS):
         for row in record_batch.to_pylist():
             yield {
                 "abstract": "" if row.get("abstract") is None else str(row["abstract"]),
@@ -73,7 +76,9 @@ def _iter_parquet_rows(path):
 def iter_dataset_rows(input_path):
     input_path = Path(input_path)
     if input_path.is_dir():
-        for path in sorted(input_path.glob("*.parquet")):
+        paths = sorted(input_path.glob("*.parquet"))
+        for i, path in enumerate(paths, 1):
+            print(f"[{i}/{len(paths)}] Leyendo {path.name}...", flush=True)
             yield from _iter_parquet_rows(path)
     elif input_path.suffix == ".parquet":
         yield from _iter_parquet_rows(input_path)
