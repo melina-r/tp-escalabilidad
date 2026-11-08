@@ -146,6 +146,8 @@ services:
       - WORD_COUNTER_BATCH_SIZE=${WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
       - WORD_CLEANER_AMOUNT=4
+    deploy:
+      replicas: 2
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -181,7 +183,7 @@ services:
       - MOM_HOST=rabbitmq
       - ID=0
       - OUTPUT_QUEUE=join_input
-      - UPSTREAM_AMOUNT=1
+      - UPSTREAM_AMOUNT=2
       - AGGREGATION_PREFIX=count_aggregation
       - COUNT_AGGREGATION_BATCH_SIZE=${COUNT_AGGREGATION_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
@@ -199,7 +201,7 @@ services:
       - MOM_HOST=rabbitmq
       - ID=1
       - OUTPUT_QUEUE=join_input
-      - UPSTREAM_AMOUNT=1
+      - UPSTREAM_AMOUNT=2
       - AGGREGATION_PREFIX=count_aggregation
       - COUNT_AGGREGATION_BATCH_SIZE=${COUNT_AGGREGATION_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
