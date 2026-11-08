@@ -12,6 +12,7 @@ from common.protocol.partial_results import (
     EofResult,
     from_bytes,
 )
+from common.utils.logger import setup_logging
 
 MOM_HOST = os.environ.get("MOM_HOST", "localhost")
 INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "year_filter_input")
@@ -393,7 +394,7 @@ class YearFilter:
 
 
 def main():
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     year_filter = YearFilter()
     signal.signal(signal.SIGTERM, year_filter.handle_sigterm)
     signal.signal(signal.SIGINT, year_filter.handle_sigterm)

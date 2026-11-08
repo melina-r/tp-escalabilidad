@@ -5,6 +5,7 @@ import threading
 from common import middleware
 import os
 from common.protocol import partial_results
+from common.utils.logger import setup_logging
 from zlib import crc32
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
@@ -137,7 +138,7 @@ class ArticleWordCounter:
                 e.close()
 
 def main():
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     logging.info("[ARTICLE_WC] Iniciado correctamente. Esperando conexiones/mensajes...")
 
     article_word_counter = ArticleWordCounter()

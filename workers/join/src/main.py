@@ -12,6 +12,7 @@ from common.protocol.partial_results import (
     WordCount,
     from_bytes,
 )
+from common.utils.logger import setup_logging
 
 running = True
 
@@ -135,7 +136,7 @@ class Join:
 
 
 def main():
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     join = Join()
     signal.signal(signal.SIGTERM, join.handle_sigterm)
     signal.signal(signal.SIGINT, join.handle_sigterm)

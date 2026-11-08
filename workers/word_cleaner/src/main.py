@@ -8,12 +8,13 @@ from nltk.corpus import stopwords
 
 from common import middleware
 from common.protocol import partial_results
+from common.utils.logger import setup_logging
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "cleaner_input_queue")
 OUTPUT_WORDS_QUEUE = os.getenv("OUTPUT_WORDS_QUEUE", "words_queue")
 OUTPUT_ARTICLES_QUEUE = os.getenv("OUTPUT_ARTICLES_QUEUE", "articles_queue")
-BATCH_SIZE = int(os.getenv("CLEANER_BATCH_SIZE", "20"))
+BATCH_SIZE = int(os.getenv("CLEANER_BATCH_SIZE", "100"))
 # From the notebook
 WORD_PATTERN = re.compile(r'\b\w+\b')
 NUMBER_PATTERN = re.compile(r'[+-]?((\d+\.?\d*)|(\.\d+))')
@@ -144,7 +145,7 @@ class WordCleaner:
 
     
 def main():
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     logging.info("[WORD_CLEANER] Iniciado correctamente. Esperando conexiones/mensajes...")
     cleaner = WordCleaner()
     signal.signal(signal.SIGTERM, cleaner.handle_sigterm)

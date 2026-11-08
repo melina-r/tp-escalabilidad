@@ -11,6 +11,7 @@ from contextlib import ExitStack
 import pyarrow.parquet as pq
 
 from common.protocol import external_protocol as ext
+from common.utils.logger import setup_logging
 
 INPUT_FILE = os.environ.get("INPUT_FILE", "/app/datasets/wikipedia_articles_small.parquet")
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "/output")
@@ -23,7 +24,7 @@ OUTPUTS = {
     4: ("top_words.csv", ["word", "count"]),
     5: ("long_articles.csv", ["url", "word_count"]),
 }
-CLIENT_BATCH_SIZE = int(os.environ.get("CLIENT_BATCH_SIZE", 100))
+CLIENT_BATCH_SIZE = int(os.environ.get("CLIENT_BATCH_SIZE", 500))
 
 
 class Client:
@@ -174,7 +175,7 @@ class Client:
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     client = Client()
 
     try:

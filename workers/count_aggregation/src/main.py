@@ -4,6 +4,7 @@ import signal
 
 from common import middleware
 from common.protocol import partial_results
+from common.utils.logger import setup_logging
 
 ID = int(os.getenv("ID", "0"))
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
@@ -93,7 +94,7 @@ class CountAggregation:
 
 
 def main():
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     aggregation_filter = CountAggregation()
     signal.signal(signal.SIGTERM, aggregation_filter.handle_sigterm)
     signal.signal(signal.SIGINT, aggregation_filter.handle_sigterm)

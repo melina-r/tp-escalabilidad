@@ -7,6 +7,7 @@ from zlib import crc32
 
 from common import middleware
 from common.protocol import partial_results
+from common.utils.logger import setup_logging
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 WORD_COUNTER_CONTROL_EXCHANGE = os.getenv("WORD_COUNTER_CONTROL_EXCHANGE", "control_ex")
@@ -144,7 +145,7 @@ class WordCounter:
                 e.close()
 
 def main():
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     logging.info("[WORD_COUNTER] Iniciado correctamente. Esperando conexiones/mensajes...")
 
     word_counter = WordCounter()

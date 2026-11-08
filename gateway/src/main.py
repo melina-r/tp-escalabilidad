@@ -10,6 +10,7 @@ from message_handler import MessageHandler
 from common.middleware import MessageMiddlewareQueueRabbitMQ
 from common.protocol import external_protocol as ext
 from common.protocol.partial_results import BatchResult
+from common.utils.logger import setup_logging
 
 SERVER_HOST = os.environ.get("SERVER_HOST", "0.0.0.0")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
@@ -18,7 +19,7 @@ INPUT_QUEUE = os.environ["INPUT_QUEUE"]
 OUTPUT_QUEUE = os.environ["OUTPUT_QUEUE"]
 YEAR_FILTER_AMOUNT = int(os.environ.get("YEAR_FILTER_AMOUNT", 1))
 QUERY_COUNT = int(os.environ.get("QUERY_COUNT", YEAR_FILTER_AMOUNT + 2))
-BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 20))
+BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 100))
 
 
 def handle_client_request(sock_fd, client_id, shutdown_event, send_lock):
@@ -144,7 +145,7 @@ def main():
     except RuntimeError:
         pass
 
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
     manager = multiprocessing.Manager()
     server_shutdown_event = manager.Event()
 
