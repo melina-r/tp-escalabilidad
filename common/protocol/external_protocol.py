@@ -62,10 +62,9 @@ def _send_string(socket, s):
     data = serialize_string(s)
     socket.sendall(serialize_uint32(len(data)) + data)
 
-
 def _recv_article(socket):
     field_count = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
-    return [_recv_string(socket) for _ in range(field_count)]
+    return [(_recv_string(socket), _recv_string(socket)) for _ in range(field_count)]
 
 def _recv_article_batch(socket):
     batch_size = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
@@ -98,8 +97,9 @@ def recv_msg(socket):
 
 def _send_article_payload(socket, fields):
     socket.sendall(serialize_uint32(len(fields)))
-    for field in fields:
-        _send_string(socket, field)
+    for name, value in fields:
+        _send_string(socket, name)
+        _send_string(socket, value)
 
 def _send_article(socket, fields):
     socket.sendall(serialize_uint32(MsgType.ARTICLE))
@@ -117,7 +117,6 @@ def _send_result(socket, query_id, fields):
     socket.sendall(serialize_uint32(len(fields)))
     for field in fields:
         _send_string(socket, field)
-
 
 def _send_ack(socket):
     socket.sendall(serialize_uint32(MsgType.ACK))

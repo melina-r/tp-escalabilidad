@@ -21,6 +21,7 @@ import socket
 
 from common.protocol import external_protocol as ext
 
+ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
 
 def test_top_20():
     common_words = [f"word{i}" for i in range(1, 22)]
@@ -29,6 +30,7 @@ def test_top_20():
         [abstracts[i], "2019-01-01", "2020-06-11 11:02:31", "en", f"Article {i}", f"https://example.com/article{i}"]
         for i in range(21)
     ]
+    articles = [list(zip(ARTICLE_COLS, a)) for a in articles]
 
     results = []
 

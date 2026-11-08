@@ -21,6 +21,8 @@ import socket
 
 from common.protocol import external_protocol as ext
 
+ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
+
 
 def test_long_articles():
     articles = [
@@ -57,6 +59,7 @@ def test_long_articles():
             "https://example.com/recent-short",
         ],
     ]
+    articles = [list(zip(ARTICLE_COLS, a)) for a in articles]
 
     results = []
 

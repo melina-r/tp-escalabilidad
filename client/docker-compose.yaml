@@ -8,11 +8,13 @@ services:
       - CLIENT_ID=1
       - SERVER_HOST=gateway
       - SERVER_PORT=8080
-      - INPUT_FILE=/app/datasets/${DATASET_FILE:-wikipedia_articles_small.csv}
+      - INPUT_FILE=/app/datasets/${DATASET_FILE:-wikipedia_articles_small.parquet}
       - OUTPUT_DIR=${OUTPUT_DIR:-/output}
       - PYTHONUNBUFFERED=1
     volumes:
       - ../output:/output
+      - ../datasets:/app/datasets:ro
+      - ~/.cache/kagglehub:/root/.cache/kagglehub:ro
     networks:
       - wikipedia_network
 

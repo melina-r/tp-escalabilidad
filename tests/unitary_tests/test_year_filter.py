@@ -39,6 +39,7 @@ def build_year_filter():
     year_filter.control_input_exchange = None
     year_filter._data_thread_id = None
     year_filter.output_batches = {}
+    year_filter._eof_seen_clients = set()
     return year_filter
 
 

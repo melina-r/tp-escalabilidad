@@ -1,3 +1,5 @@
+import ast
+import json
 from common.protocol import partial_results
 from common.protocol.internal_protocol import TYPE_SIZE, TypeResult
 from common.protocol.partial_results import (
@@ -9,28 +11,39 @@ from common.protocol.partial_results import (
     Top20,
 )
 
-ARTICLE_FIELD_COUNT = 6
+REQUIRED_ARTICLE_FIELDS = {"abstract", "date_created", "date_modified", "in_language", "name", "url"}
 
 
 class MessageHandler:
     def __init__(self, client_id="client_1"):
         self.id = client_id
 
-    def parse_article(self, fields: list[str]) -> Article:
-        if len(fields) != ARTICLE_FIELD_COUNT:
-            raise ValueError(
-                f"Expected {ARTICLE_FIELD_COUNT} article fields, got {len(fields)}"
-            )
+    def _parse_language(self, value):
+        if isinstance(value, dict):
+            return value.get("identifier")
+        try:
+            parsed = json.loads(value)
+        except (json.JSONDecodeError, TypeError):
+            try:
+                parsed = ast.literal_eval(value)
+            except (ValueError, SyntaxError, TypeError):
+                return value
+        return parsed.get("identifier") if isinstance(parsed, dict) else value
 
-        abstract, date_created, date_modified, in_language, name, url = fields
+    def parse_article(self, fields) -> Article:
+        raw = dict(fields)
+        missing = REQUIRED_ARTICLE_FIELDS - raw.keys()
+        if missing:
+            raise ValueError(f"Missing required fields: {missing}")
+
         return Article(
             client=self.id,
-            url=url,
-            date_created=date_created,
-            date_modified=date_modified,
-            in_language=in_language,
-            name=name,
-            abstract=abstract,
+            url=raw["url"],
+            date_created=raw["date_created"],
+            date_modified=raw["date_modified"],
+            in_language=self._parse_language(raw["in_language"]),
+            name=raw["name"],
+            abstract=raw["abstract"],
         )
 
     def create_eof(self) -> EofResult:

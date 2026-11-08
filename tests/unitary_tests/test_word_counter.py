@@ -42,6 +42,14 @@ def word_counter_setup():
     return worker, output_queue, None
 
 
+def drive_eof(worker, client_id):
+    """Simula el flujo completo de EOF: data broadcast + control + drain."""
+    tlv = EofResult(client_id).to_tlv()
+    worker.process_data_message(tlv, lambda: None, lambda: None)
+    worker.eof_receiver(tlv, lambda: None, lambda: None)
+    worker.input_queue.connection.run_callbacks()
+
+
 def test_word_counter_english_words_emits_individual_counts(word_counter_setup):
     """Test that the WordCounter correctly counts English words and emits individual WordCount messages."""
     worker, output_queue, _ = word_counter_setup
@@ -52,7 +60,7 @@ def test_word_counter_english_words_emits_individual_counts(word_counter_setup):
 
     assert len(output_queue.sent_objects) == 0
 
-    worker.process_data_message(body=EofResult("client_1").to_tlv(), ack=lambda: None, nack=lambda: None)
+    drive_eof(worker, "client_1")
     msgs = sent_word_counts(output_queue)
     assert {w.word for w in msgs} == {"shusha", "palace"}
 
@@ -72,7 +80,7 @@ def test_word_counter_multiple_occurrences_accumulates_counts(word_counter_setup
     worker.process_data_message(
         body=cleaned_words.to_tlv(), ack=lambda: None, nack=lambda: None
     )
-    worker.process_data_message(body=EofResult("client_1").to_tlv(), ack=lambda: None, nack=lambda: None)
+    drive_eof(worker, "client_1")
 
     msgs = {m.word: m for m in sent_word_counts(output_queue)}
     assert len(msgs) == 2
@@ -100,7 +108,7 @@ def test_word_counter_french_words_emits_french_language_flag(word_counter_setup
     worker.process_data_message(
         body=cleaned_words.to_tlv(), ack=lambda: None, nack=lambda: None
     )
-    worker.process_data_message(body=EofResult("client_2").to_tlv(), ack=lambda: None, nack=lambda: None)
+    drive_eof(worker, "client_2")
 
     msgs = sent_word_counts(output_queue)
     assert len(msgs) == 1
@@ -140,7 +148,7 @@ def test_word_counter_mixed_languages_accumulates_language_flags(word_counter_se
         body=cleaned_words_fr.to_tlv(), ack=lambda: None, nack=lambda: None
     )
 
-    worker.process_data_message(body=EofResult("client_3").to_tlv(), ack=lambda: None, nack=lambda: None)
+    drive_eof(worker, "client_3")
 
     msgs = sent_word_counts(output_queue)
     assert len(msgs) == 1
@@ -180,7 +188,7 @@ def test_word_counter_acumulates_counts_for_multiple_articles(word_counter_setup
         body=cleaned_words_article2.to_tlv(), ack=lambda: None, nack=lambda: None
     )
 
-    worker.process_data_message(body=EofResult("client_4").to_tlv(), ack=lambda: None, nack=lambda: None)
+    drive_eof(worker, "client_4")
 
     msgs = {m.word: m for m in sent_word_counts(output_queue)}
     assert len(msgs) == 3
@@ -210,7 +218,7 @@ def test_word_counter_empty_words_list_emits_nothing(word_counter_setup):
     worker.process_data_message(
         body=cleaned_words.to_tlv(), ack=lambda: None, nack=lambda: None
     )
-    worker.process_data_message(body=EofResult("client_1").to_tlv(), ack=lambda: None, nack=lambda: None)
+    drive_eof(worker, "client_1")
 
     assert sent_word_counts(output_queue) == []
 
@@ -224,6 +232,13 @@ def test_word_counter_eof_propagation(word_counter_setup):
     worker.process_data_message(
         body=eof_msg.to_tlv(), ack=lambda: None, nack=lambda: None
     )
+
+    # El data EOF solo se broadcastea al control exchange
+    assert len(worker.eof_publisher.sent_objects) == 1
+    assert len(output_queue.sent_objects) == 0
+
+    worker.eof_receiver(eof_msg.to_tlv(), lambda: None, lambda: None)
+    worker.input_queue.connection.run_callbacks()
 
     assert len(output_queue.sent_objects) == 1
     assert isinstance(output_queue.sent_objects[0], EofResult)
@@ -241,9 +256,7 @@ def test_word_counter_emits_data_batches_before_eof(word_counter_setup, monkeypa
         words=["one", "two"],
     )
     worker.process_data_message(cleaned.to_tlv(), lambda: None, lambda: None)
-    worker.process_data_message(
-        EofResult("client_1").to_tlv(), lambda: None, lambda: None
-    )
+    drive_eof(worker, "client_1")
 
     messages = output_queue.sent_objects
     batches = [message for message in messages if isinstance(message, BatchResult)]

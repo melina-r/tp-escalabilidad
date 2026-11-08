@@ -100,7 +100,7 @@ class Join:
 
         # Consulta 4: Top 20 palabras más frecuentes por idioma
         top_20_words = sorted(
-            words.values(), key=lambda wc: wc.count, reverse=True
+            words.values(), key=lambda wc: (-wc.count, wc.word)
         )[:20]
         logging.info(f"[JOIN] flush for {client_id}: {[w.word for w in top_20_words]}")
         # Enviar resultados al output_queue

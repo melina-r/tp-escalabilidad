@@ -73,7 +73,11 @@ def run_compose(command, *, env=None):
 
 
 def main():
-    dataset_names = sorted(path.name for path in DATASETS_DIR.glob("*.csv"))
+    dataset_names = sorted(
+        path.name
+        for path in DATASETS_DIR.iterdir()
+        if path.is_dir() or path.suffix in (".csv", ".parquet")
+    )
     parser = argparse.ArgumentParser(
         description="Ejecuta el pipeline para un dataset y verifica sus CSV de salida."
     )
