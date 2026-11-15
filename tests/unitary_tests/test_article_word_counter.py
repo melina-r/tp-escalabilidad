@@ -30,7 +30,7 @@ def drive_eof(worker, client_id):
     tlv = EofResult(client_id).to_tlv()
     worker.process_data_message(tlv, lambda: None, lambda: None)
     worker.eof_receiver(tlv, lambda: None, lambda: None)
-    worker.input_queue.connection.run_callbacks()
+    worker.input_queue.run_callbacks()
 
 
 def test_article_word_counter_counts_words_correctly(article_word_counter_setup):

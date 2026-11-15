@@ -117,15 +117,15 @@ class WordCounter:
 
         with self.lock:
             self.eof_pending[result.client] = self.eof_pending.get(result.client, 0) + 1
-            self.input_queue.connection.add_callback_threadsafe(self._drain_closing)
+            self.input_queue.add_callback_threadsafe(self._drain_closing)
         ack()
 
 
     def handle_sigterm(self, signum, frame):
         """Captura SIGTERM/SIGINT para un Graceful Quit."""
         logging.info(f"[WORD_COUNTER] Señal {signum} recibida. Deteniendo servicios...")
-        self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
-        self.eof_exchange.connection.add_callback_threadsafe(self.eof_exchange.stop_consuming)
+        self.input_queue.add_callback_threadsafe(self.input_queue.stop_consuming)
+        self.eof_exchange.add_callback_threadsafe(self.eof_exchange.stop_consuming)
 
     def start(self):
         t = threading.Thread(

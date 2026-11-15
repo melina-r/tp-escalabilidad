@@ -204,7 +204,7 @@ def test_word_cleaner_eof_propagation(word_cleaner_setup):
 
     # Al llegar el EOF por control (UPSTREAM_AMOUNT=1), cada réplica flushea y emite
     worker.eof_receiver(eof_msg.to_tlv(), ack_handler.ack, ack_handler.nack)
-    worker.input_queue.connection.run_callbacks()
+    worker.input_queue.run_callbacks()
 
     assert len(word_counter_q.sent_objects) == 1
     assert len(article_word_counter_q.sent_objects) == 1

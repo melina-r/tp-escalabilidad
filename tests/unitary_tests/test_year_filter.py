@@ -360,22 +360,6 @@ def test_stop_while_consuming_closes_connections_on_their_owner_threads(monkeypa
     assert control_input.closed_thread == control_input.created_thread
 
 
-def test_publisher_connections_are_periodically_serviced_for_heartbeats():
-    worker = YearFilter.__new__(YearFilter)
-    worker._shutdown_event = threading.Event()
-    worker.input_queue = ThreadAwareFake("input queue")
-    worker.output_queue = ThreadAwareFake("output queue")
-    worker.control_output_exchange = ThreadAwareFake("control output exchange")
-    worker.next_step_queue = ThreadAwareFake("next-step queue")
-
-    worker._service_publisher_connections()
-
-    assert worker.output_queue.processed_events == 1
-    assert worker.control_output_exchange.processed_events == 1
-    assert worker.next_step_queue.processed_events == 1
-    assert worker.input_queue.scheduled_delays == [1.0]
-
-
 def test_control_eof_is_published_and_acknowledged_on_connection_owner_threads(
     monkeypatch,
 ):

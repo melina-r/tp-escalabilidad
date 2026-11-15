@@ -48,7 +48,6 @@ class YearFilter:
         self._data_thread_id = None
         self._control_thread = None
         self._control_error = None
-        self._runtime_error = None
         self._cleanup_errors = []
         self.output_batches = {}
         self._eof_seen_clients = set()
@@ -194,42 +193,6 @@ class YearFilter:
         except Exception:
             logging.exception("Could not schedule control-message acknowledgement")
 
-    def _service_publisher_connections(self):
-        if self._shutdown_event.is_set():
-            return
-        for publisher, name in (
-            (self.output_queue, "output queue"),
-            (self.control_output_exchange, "control output exchange"),
-            (self.next_step_queue, "next-step queue"),
-        ):
-            try:
-                publisher.process_data_events()
-            except Exception as error:
-                self._runtime_error = error
-                logging.exception(
-                    "Could not service RabbitMQ heartbeats for %s",
-                    name,
-                )
-                self._shutdown_event.set()
-                try:
-                    self.input_queue.stop_consuming()
-                except Exception:
-                    logging.exception("Could not stop data consumer after heartbeat error")
-                return
-        try:
-            self.input_queue.call_later(
-                1.0,
-                self._service_publisher_connections,
-            )
-        except Exception as error:
-            self._runtime_error = error
-            logging.exception("Could not schedule RabbitMQ heartbeat servicing")
-            self._shutdown_event.set()
-            try:
-                self.input_queue.stop_consuming()
-            except Exception:
-                logging.exception("Could not stop data consumer after heartbeat error")
-
     def _consume_control(self):
         exchange = None
         try:
@@ -327,10 +290,6 @@ class YearFilter:
             self._control_thread.start()
 
         try:
-            self.input_queue.call_later(
-                1.0,
-                self._service_publisher_connections,
-            )
             logging.info("Starting YearFilter data consumer")
             self.input_queue.start_consuming(self.process_data_message)
         except Exception:
@@ -347,8 +306,6 @@ class YearFilter:
             self._data_done.set()
             logging.info("YearFilter data consumer finished")
 
-        if self._runtime_error is not None:
-            raise self._runtime_error
         if self._control_error is not None:
             raise self._control_error
         self._raise_cleanup_error()

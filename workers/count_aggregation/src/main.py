@@ -83,7 +83,7 @@ class CountAggregation:
         ack()
 
     def handle_sigterm(self, signum, frame):
-        self.input_exchange.connection.add_callback_threadsafe(
+        self.input_exchange.add_callback_threadsafe(
             self.input_exchange.stop_consuming
         )
 
