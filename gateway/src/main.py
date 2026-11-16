@@ -117,6 +117,10 @@ def handle_client_response(sock_fd, client_id, shutdown_event, send_lock):
                 ack()
                 return
 
+            # Un mensaje de la MOM (posiblemente un BatchResult) -> un único
+            # RESULT_BATCH hacia el cliente, en vez de un RESULT por fila.
+            results = []
+            finished = False
             for query_id, fields, is_eof in handler.process_pipeline_messages(message):
                 if is_eof:
                     eof_count += 1
@@ -124,17 +128,19 @@ def handle_client_response(sock_fd, client_id, shutdown_event, send_lock):
                         f"[GATEWAY] Received EOF for query {query_id}. EOF count: {eof_count}"
                     )
                     if eof_count == QUERY_COUNT:
-                        ack()
-                        with send_lock:
-                            ext.send_msg(client_socket, ext.MsgType.END_OF_RECORDS)
-                        output_queue.stop_consuming()
-                        return
+                        finished = True
+                        break
                 else:
-                    with send_lock:
-                        ext.send_msg(
-                            client_socket, ext.MsgType.RESULT, query_id, fields
-                        )
+                    results.append((query_id, fields))
+
+            if results:
+                with send_lock:
+                    ext.send_msg(client_socket, ext.MsgType.RESULT_BATCH, results)
             ack()
+            if finished:
+                with send_lock:
+                    ext.send_msg(client_socket, ext.MsgType.END_OF_RECORDS)
+                output_queue.stop_consuming()
         except OSError:
             if not shutdown_event.is_set():
                 logging.error("[GATEWAY] Conexión perdida enviando respuesta")
@@ -220,7 +226,9 @@ def main():
                 logging.info("[GATEWAY] Accepted connection from client")
                 client_shutdown_event = manager.Event()
                 session = ClientSession(client_socket, client_shutdown_event)
-                send_lock = manager.Lock()
+                # Lock del SO heredado por fork: sin round-trip IPC al Manager
+                # en cada acquire/release (se toma una vez por mensaje enviado).
+                send_lock = multiprocessing.Lock()
                 client_id = str(uuid.uuid4())
                 logging.info(f"[GATEWAY] Assigned client ID: {client_id}")
 

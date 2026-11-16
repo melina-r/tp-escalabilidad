@@ -25,6 +25,7 @@ OUTPUTS = {
     5: ("long_articles.csv", ["url", "word_count"]),
 }
 CLIENT_BATCH_SIZE = int(os.environ.get("CLIENT_BATCH_SIZE", 500))
+RESULT_LOG_EVERY = int(os.environ.get("RESULT_LOG_EVERY", 100))
 
 
 class Client:
@@ -82,7 +83,7 @@ class Client:
         if isinstance(value, (dict, list, tuple)):
             return json.dumps(value, ensure_ascii=False, default=str)
         return str(value)
-        
+
     def _sender(self, input_path, error_event):
         if os.path.isdir(input_path):
             paths = sorted(glob.glob(os.path.join(input_path, "*.parquet")))
@@ -100,7 +101,7 @@ class Client:
                 paths = sorted(glob.glob(os.path.join(input_path, "*.parquet")))
             else:
                 paths = [input_path]
-            
+
             for i, path in enumerate(paths, 1):
                 logging.info(f"Processing {path}")
                 done_gb += os.path.getsize(path) / 1e9
@@ -140,6 +141,10 @@ class Client:
                     writer.writerow(header)
                     writers[query_id] = writer
 
+                counts = {query_id: 0 for query_id in OUTPUTS}
+                received = 0
+                next_progress_log = RESULT_LOG_EVERY
+
                 while not error_event.is_set():
                     msg_type, body = ext.recv_msg(self.server_socket)
 
@@ -148,16 +153,24 @@ class Client:
                         continue
 
                     if msg_type == ext.MsgType.END_OF_RECORDS:
+                        logging.info(
+                            "Received all results (%d). Per query: %s", received, counts
+                        )
                         return
 
-                    if msg_type != ext.MsgType.RESULT:
-                        raise TypeError("Expected a RESULT message")
+                    results = ext.result_rows(msg_type, body)
+                    for query_id, fields in results:
+                        if query_id not in writers:
+                            raise ValueError(f"Unknown query ID: {query_id}")
+                        writers[query_id].writerow(fields)
+                        counts[query_id] += 1
 
-                    query_id, fields = body
-                    logging.info("Received result: %s", query_id)
-                    if query_id not in writers:
-                        raise ValueError(f"Unknown query ID: {query_id}")
-                    writers[query_id].writerow(fields)
+                    # Loguear por fila bloquea el receptor si stdout va más lento
+                    # que la red (docker compose adjunto): logueamos progreso.
+                    received += len(results)
+                    if received >= next_progress_log:
+                        logging.info("Received %d results so far", received)
+                        next_progress_log += RESULT_LOG_EVERY
         except Exception as e:
             error_event.set()
             self._receiver_error = e
