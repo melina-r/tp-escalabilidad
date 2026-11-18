@@ -47,7 +47,7 @@ def drive_eof(worker, client_id):
     tlv = EofResult(client_id).to_tlv()
     worker.process_data_message(tlv, lambda: None, lambda: None)
     worker.eof_receiver(tlv, lambda: None, lambda: None)
-    worker.input_queue.connection.run_callbacks()
+    worker.input_queue.run_callbacks()
 
 
 def test_word_counter_english_words_emits_individual_counts(word_counter_setup):
@@ -238,7 +238,7 @@ def test_word_counter_eof_propagation(word_counter_setup):
     assert len(output_queue.sent_objects) == 0
 
     worker.eof_receiver(eof_msg.to_tlv(), lambda: None, lambda: None)
-    worker.input_queue.connection.run_callbacks()
+    worker.input_queue.run_callbacks()
 
     assert len(output_queue.sent_objects) == 1
     assert isinstance(output_queue.sent_objects[0], EofResult)

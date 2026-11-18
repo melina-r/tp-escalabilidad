@@ -5,8 +5,8 @@ import threading
 from common import middleware
 import os
 from common.protocol import partial_results
-from common.utils.logger import setup_logging
 from zlib import crc32
+from common.utils.logger import setup_logging
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 ARTICLE_WC_CONTROL_EXCHANGE = os.getenv("ARTICLE_WC_CONTROL_EXCHANGE", "control_ex")
@@ -111,14 +111,14 @@ class ArticleWordCounter:
 
         with self.lock:
             self.eof_pending[result.client] = self.eof_pending.get(result.client, 0) + 1
-            self.input_queue.connection.add_callback_threadsafe(self._drain_closing)
+            self.input_queue.add_callback_threadsafe(self._drain_closing)
 
         ack()
 
     def handle_sigterm(self, signum, frame):
         logging.info(f"[ARTICLE_WC] Señal {signum} recibida...")
-        self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
-        self.eof_exchange.connection.add_callback_threadsafe(self.eof_exchange.stop_consuming)
+        self.input_queue.add_callback_threadsafe(self.input_queue.stop_consuming)
+        self.eof_exchange.add_callback_threadsafe(self.eof_exchange.stop_consuming)
 
     def start(self):
         t = threading.Thread(

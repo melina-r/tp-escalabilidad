@@ -91,7 +91,7 @@ class WordCleaner:
             result = partial_results.from_bytes(body)
             with self.lock:
                 self.eof_pending[result.client] = self.eof_pending.get(result.client, 0) + 1
-                self.input_queue.connection.add_callback_threadsafe(self._drain_eof)
+                self.input_queue.add_callback_threadsafe(self._drain_eof)
             ack()
         except ValueError as e:
             logging.error(f"Error parsing message: {e}")
@@ -108,20 +108,8 @@ class WordCleaner:
         """Captura SIGTERM/SIGINT para un Graceful Quit."""
         logging.info(f"[WORD_CLEANER] Señal {signum} recibida. Deteniendo servicios...")
 
-        self.input_queue.connection.add_callback_threadsafe(self.input_queue.stop_consuming)
-        self.eof_exchange.connection.add_callback_threadsafe(self.eof_exchange.stop_consuming)
-
-    def _service_publishers(self):
-        for publisher in (self.eof_publisher,):
-            try:
-                publisher.process_data_events()
-            except Exception as e:
-                logging.error(f"Error processing data event: {e}")
-        try:
-            self.input_queue.call_later(1.0, self._service_publishers)
-        except Exception as e:
-            logging.error(f"Error calling later: {e}")
-            pass
+        self.input_queue.add_callback_threadsafe(self.input_queue.stop_consuming)
+        self.eof_exchange.add_callback_threadsafe(self.eof_exchange.stop_consuming)
 
     def start(self):
         t = threading.Thread(
@@ -130,7 +118,6 @@ class WordCleaner:
         )
         t.start()
         try:
-            self.input_queue.call_later(0.1, self._service_publishers)
             self.input_queue.start_consuming(self.process_data_message)
             
         finally:

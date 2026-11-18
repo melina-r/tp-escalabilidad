@@ -81,11 +81,9 @@ def test_long_articles():
                 ack_msg.append((message_type, body))
                 continue
 
-            assert message_type == ext.MsgType.RESULT
-
-            query_id, fields = body
-            if query_id == 5:
-                results.append([fields[0], int(fields[1])])
+            for query_id, fields in ext.result_rows(message_type, body):
+                if query_id == 5:
+                    results.append([fields[0], int(fields[1])])
 
     assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
     assert results == [["https://example.com/recent-long", 4]]

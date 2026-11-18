@@ -65,11 +65,9 @@ def test_shared_words():
                 ack_msg.append((message_type, body))
                 continue
 
-            assert message_type == ext.MsgType.RESULT
-
-            query_id, fields = body
-            if query_id == 3:
-                results.append(fields[0])
+            for query_id, fields in ext.result_rows(message_type, body):
+                if query_id == 3:
+                    results.append(fields[0])
 
     assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
     assert results == ["hotel"]
