@@ -10,6 +10,7 @@ class MsgType:
     ACK = 3
     END_OF_RECORDS = 4
     ARTICLE_BATCH = 5
+    RESULT_BATCH = 6
 
 
 def serialize_uint32(u):
@@ -58,9 +59,11 @@ def _recv_string(socket):
     return deserialize_string(_recv_sized(socket, size))
 
 
-def _send_string(socket, s):
+def _write_string(buf, s):
     data = serialize_string(s)
-    socket.sendall(serialize_uint32(len(data)) + data)
+    buf += serialize_uint32(len(data))
+    buf += data
+
 
 def _recv_article(socket):
     field_count = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
@@ -77,6 +80,11 @@ def _recv_result(socket):
     return query_id, fields
 
 
+def _recv_result_batch(socket):
+    batch_size = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
+    return [_recv_result(socket) for _ in range(batch_size)]
+
+
 def _recv_empty(socket):
     return None
 
@@ -87,7 +95,17 @@ RECV_MSG_HANDLERS = {
     MsgType.ACK: _recv_empty,
     MsgType.END_OF_RECORDS: _recv_empty,
     MsgType.ARTICLE_BATCH: _recv_article_batch,
+    MsgType.RESULT_BATCH: _recv_result_batch,
 }
+
+
+def result_rows(msg_type, body):
+    """Aplana RESULT y RESULT_BATCH a una lista de (query_id, fields)."""
+    if msg_type == MsgType.RESULT_BATCH:
+        return body
+    if msg_type == MsgType.RESULT:
+        return [body]
+    raise TypeError(f"Expected a RESULT or RESULT_BATCH message, got {msg_type}")
 
 
 def recv_msg(socket):
@@ -95,46 +113,62 @@ def recv_msg(socket):
     msg_handler = RECV_MSG_HANDLERS[msg_type]
     return (msg_type, msg_handler(socket))
 
-def _send_article_payload(socket, fields):
-    socket.sendall(serialize_uint32(len(fields)))
+
+# Los serializadores escriben en un bytearray en memoria; send_msg hace un
+# único sendall por mensaje. Así se evitan decenas de syscalls y segmentos TCP
+# chicos por fila (que con Nagle + delayed ACK agregan latencia).
+
+
+def _write_article_payload(buf, fields):
+    buf += serialize_uint32(len(fields))
     for name, value in fields:
-        _send_string(socket, name)
-        _send_string(socket, value)
+        _write_string(buf, name)
+        _write_string(buf, value)
 
-def _send_article(socket, fields):
-    socket.sendall(serialize_uint32(MsgType.ARTICLE))
-    _send_article_payload(socket, fields)
 
-def _send_article_batch(socket, fields_list):
-    socket.sendall(serialize_uint32(MsgType.ARTICLE_BATCH))
-    socket.sendall(serialize_uint32(len(fields_list)))
+def _write_article(buf, fields):
+    _write_article_payload(buf, fields)
+
+
+def _write_article_batch(buf, fields_list):
+    buf += serialize_uint32(len(fields_list))
     for fields in fields_list:
-        _send_article_payload(socket, fields)
+        _write_article_payload(buf, fields)
 
-def _send_result(socket, query_id, fields):
-    socket.sendall(serialize_uint32(MsgType.RESULT))
-    socket.sendall(serialize_query_id(query_id))
-    socket.sendall(serialize_uint32(len(fields)))
+
+def _write_result(buf, query_id, fields):
+    buf += serialize_query_id(query_id)
+    buf += serialize_uint32(len(fields))
     for field in fields:
-        _send_string(socket, field)
-
-def _send_ack(socket):
-    socket.sendall(serialize_uint32(MsgType.ACK))
+        _write_string(buf, field)
 
 
-def _send_end_of_records(socket):
-    socket.sendall(serialize_uint32(MsgType.END_OF_RECORDS))
+def _write_result_batch(buf, results):
+    """results: lista de (query_id, fields)."""
+    buf += serialize_uint32(len(results))
+    for query_id, fields in results:
+        _write_result(buf, query_id, fields)
+
+
+def _write_empty(buf):
+    pass
 
 
 SEND_MSG_HANDLERS = {
-    MsgType.ARTICLE: _send_article,
-    MsgType.ARTICLE_BATCH: _send_article_batch,
-    MsgType.RESULT: _send_result,
-    MsgType.ACK: _send_ack,
-    MsgType.END_OF_RECORDS: _send_end_of_records,
+    MsgType.ARTICLE: _write_article,
+    MsgType.ARTICLE_BATCH: _write_article_batch,
+    MsgType.RESULT: _write_result,
+    MsgType.RESULT_BATCH: _write_result_batch,
+    MsgType.ACK: _write_empty,
+    MsgType.END_OF_RECORDS: _write_empty,
 }
 
 
+def encode_msg(msg_type, *args):
+    buf = bytearray(serialize_uint32(msg_type))
+    SEND_MSG_HANDLERS[msg_type](buf, *args)
+    return buf
+
+
 def send_msg(socket, msg_type, *args):
-    msg_handler = SEND_MSG_HANDLERS[msg_type]
-    msg_handler(socket, *args)
+    socket.sendall(encode_msg(msg_type, *args))

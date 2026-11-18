@@ -52,11 +52,9 @@ def test_top_20():
                 ack_msg.append((message_type, body))
                 continue
 
-            assert message_type == ext.MsgType.RESULT
-
-            query_id, fields = body
-            if query_id == 4:
-                results.append((fields[0], int(fields[1])))
+            for query_id, fields in ext.result_rows(message_type, body):
+                if query_id == 4:
+                    results.append((fields[0], int(fields[1])))
     print(results)
     assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
     assert len(results) == 20

@@ -60,8 +60,7 @@ def test_before_2020_en():
                 ack_msg.append((message_type, body))
                 continue
 
-            if message_type == ext.MsgType.RESULT:
-                query_id, fields = body
+            for query_id, fields in ext.result_rows(message_type, body):
                 if query_id == 1:
                     results.append(fields)
 
