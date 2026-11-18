@@ -18,19 +18,14 @@ def article_word_counter_setup():
 
     worker = ArticleWordCounter(
         input_queue=FakeQueue(),
-        eof_exchange=FakeQueue(),
-        eof_publisher=FakeQueue(),
         output_queue=output_queue,
     )
     return worker, output_queue, ack_handler
 
 
 def drive_eof(worker, client_id):
-    """Simula el flujo completo de EOF: data broadcast + control + drain."""
-    tlv = EofResult(client_id).to_tlv()
-    worker.process_data_message(tlv, lambda: None, lambda: None)
-    worker.eof_receiver(tlv, lambda: None, lambda: None)
-    worker.input_queue.run_callbacks()
+    """Simula la llegada del token EOF (una réplica, un upstream)."""
+    worker.process_data_message(EofResult(client_id).to_tlv(), lambda: None, lambda: None)
 
 
 def test_article_word_counter_counts_words_correctly(article_word_counter_setup):

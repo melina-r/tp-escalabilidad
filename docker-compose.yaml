@@ -44,7 +44,6 @@ services:
       - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
-      - CONTROL_EXCHANGE=year_filter_control
       - YEAR_FILTER_AMOUNT=4
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
       - YEAR_FILTER_ID=0
@@ -64,7 +63,6 @@ services:
       - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
-      - CONTROL_EXCHANGE=year_filter_control
       - YEAR_FILTER_AMOUNT=4
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
       - YEAR_FILTER_ID=1
@@ -84,7 +82,6 @@ services:
       - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
-      - CONTROL_EXCHANGE=year_filter_control
       - YEAR_FILTER_AMOUNT=4
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
       - YEAR_FILTER_ID=2
@@ -104,7 +101,6 @@ services:
       - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
-      - CONTROL_EXCHANGE=year_filter_control
       - YEAR_FILTER_AMOUNT=4
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
       - YEAR_FILTER_ID=3
@@ -114,7 +110,7 @@ services:
     networks:
       - wikipedia_network
 
-  word_cleaner:
+  word_cleaner_0:
     build:
       context: .
       dockerfile: workers/word_cleaner/Dockerfile
@@ -125,50 +121,145 @@ services:
       - OUTPUT_ARTICLES_QUEUE=article_words_queue
       - PYTHONUNBUFFERED=1
       - UPSTREAM_AMOUNT=4
-    deploy:
-      replicas: 4
+      - WORD_CLEANER_AMOUNT=4
+      - ID=0
     depends_on:
       rabbitmq:
         condition: service_healthy
     networks:
       - wikipedia_network
 
-  word_counter:
+  word_cleaner_1:
+    build:
+      context: .
+      dockerfile: workers/word_cleaner/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=cleaner_input_queue
+      - OUTPUT_WORDS_QUEUE=words_queue
+      - OUTPUT_ARTICLES_QUEUE=article_words_queue
+      - PYTHONUNBUFFERED=1
+      - UPSTREAM_AMOUNT=4
+      - WORD_CLEANER_AMOUNT=4
+      - ID=1
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  word_cleaner_2:
+    build:
+      context: .
+      dockerfile: workers/word_cleaner/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=cleaner_input_queue
+      - OUTPUT_WORDS_QUEUE=words_queue
+      - OUTPUT_ARTICLES_QUEUE=article_words_queue
+      - PYTHONUNBUFFERED=1
+      - UPSTREAM_AMOUNT=4
+      - WORD_CLEANER_AMOUNT=4
+      - ID=2
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  word_cleaner_3:
+    build:
+      context: .
+      dockerfile: workers/word_cleaner/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=cleaner_input_queue
+      - OUTPUT_WORDS_QUEUE=words_queue
+      - OUTPUT_ARTICLES_QUEUE=article_words_queue
+      - PYTHONUNBUFFERED=1
+      - UPSTREAM_AMOUNT=4
+      - WORD_CLEANER_AMOUNT=4
+      - ID=3
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  word_counter_0:
     build:
       context: .
       dockerfile: workers/word_counter/Dockerfile
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=words_queue
-      - WORD_COUNTER_CONTROL_EXCHANGE=word_counter_control
       - AGGREGATION_AMOUNT=2
       - AGGREGATION_PREFIX=count_aggregation
       - WORD_COUNTER_BATCH_SIZE=${WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
       - WORD_CLEANER_AMOUNT=4
-    deploy:
-      replicas: 2
+      - WORD_COUNTER_AMOUNT=2
+      - ID=0
     depends_on:
       rabbitmq:
         condition: service_healthy
     networks:
       - wikipedia_network
 
-  article_word_counter:
+  word_counter_1:
+    build:
+      context: .
+      dockerfile: workers/word_counter/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=words_queue
+      - AGGREGATION_AMOUNT=2
+      - AGGREGATION_PREFIX=count_aggregation
+      - WORD_COUNTER_BATCH_SIZE=${WORD_COUNTER_BATCH_SIZE:-100}
+      - PYTHONUNBUFFERED=1
+      - WORD_CLEANER_AMOUNT=4
+      - WORD_COUNTER_AMOUNT=2
+      - ID=1
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  article_word_counter_0:
     build:
       context: .
       dockerfile: workers/article_word_counter/Dockerfile
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=article_words_queue
-      - ARTICLE_WC_CONTROL_EXCHANGE=article_wc_control
       - AGGREGATION_AMOUNT=2
       - AGGREGATION_PREFIX=mean_aggregation
       - ARTICLE_WORD_COUNTER_BATCH_SIZE=${ARTICLE_WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
       - WORD_CLEANER_AMOUNT=4
-    deploy:
-      replicas: 2
+      - ARTICLE_WORD_COUNTER_AMOUNT=2
+      - ID=0
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+
+  article_word_counter_1:
+    build:
+      context: .
+      dockerfile: workers/article_word_counter/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_QUEUE=article_words_queue
+      - AGGREGATION_AMOUNT=2
+      - AGGREGATION_PREFIX=mean_aggregation
+      - ARTICLE_WORD_COUNTER_BATCH_SIZE=${ARTICLE_WORD_COUNTER_BATCH_SIZE:-100}
+      - PYTHONUNBUFFERED=1
+      - WORD_CLEANER_AMOUNT=4
+      - ARTICLE_WORD_COUNTER_AMOUNT=2
+      - ID=1
     depends_on:
       rabbitmq:
         condition: service_healthy

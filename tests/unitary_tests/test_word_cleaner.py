@@ -28,6 +28,8 @@ def word_cleaner_setup(monkeypatch):
     """Fixture que crea las colas fake y la instancia de WordCleaner."""
     monkeypatch.setattr(cleaner_main, "BATCH_SIZE", 1)
     monkeypatch.setattr(cleaner_main, "UPSTREAM_AMOUNT", 1)
+    monkeypatch.setattr(cleaner_main, "WORD_CLEANER_AMOUNT", 1)
+    monkeypatch.setattr(cleaner_main, "ID", 0)
     word_counter_queue = FakeQueue()
     article_word_counter_queue = FakeQueue()
     ack_handler = FakeAckHandler()
@@ -36,8 +38,6 @@ def word_cleaner_setup(monkeypatch):
         input_queue=FakeQueue(),
         output_word_counter=word_counter_queue,
         output_article_counter=article_word_counter_queue,
-        eof_exchange=FakeQueue(),
-        eof_publisher=FakeQueue(),
     )
     return worker, word_counter_queue, article_word_counter_queue, ack_handler
 
@@ -194,19 +194,34 @@ def test_word_cleaner_eof_propagation(word_cleaner_setup):
 
     eof_msg = EofResult(client="client_1")
 
-    # El data EOF solo se broadcastea al control exchange
+    # Con UPSTREAM_AMOUNT=1 y una sola réplica, el token cierra al cliente
     worker.process_data_message(
         body=eof_msg.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
     assert ack_handler.acked is True
-    assert len(word_counter_q.sent_objects) == 0
-    assert len(worker.eof_publisher.sent_objects) == 1
-
-    # Al llegar el EOF por control (UPSTREAM_AMOUNT=1), cada réplica flushea y emite
-    worker.eof_receiver(eof_msg.to_tlv(), ack_handler.ack, ack_handler.nack)
-    worker.input_queue.run_callbacks()
+    assert worker.input_queue.sent_objects == []
 
     assert len(word_counter_q.sent_objects) == 1
     assert len(article_word_counter_q.sent_objects) == 1
     assert isinstance(word_counter_q.sent_objects[0], EofResult)
     assert isinstance(article_word_counter_q.sent_objects[0], EofResult)
+
+
+def test_word_cleaner_waits_for_every_upstream_eof(monkeypatch):
+    """Con 2 year filters upstream, el cliente cierra recién con el segundo token."""
+    monkeypatch.setattr(cleaner_main, "UPSTREAM_AMOUNT", 2)
+    monkeypatch.setattr(cleaner_main, "WORD_CLEANER_AMOUNT", 2)
+    monkeypatch.setattr(cleaner_main, "ID", 0)
+    word_counter_q = FakeQueue()
+    worker = WordCleaner(
+        input_queue=FakeQueue(),
+        output_word_counter=word_counter_q,
+        output_article_counter=FakeQueue(),
+    )
+
+    worker.process_data_message(EofResult("client_1").to_tlv(), lambda: None, lambda: None)
+    assert word_counter_q.sent_objects == []
+    assert worker.input_queue.sent_objects[0].seen == {0}
+
+    worker.process_data_message(EofResult("client_1").to_tlv(), lambda: None, lambda: None)
+    assert isinstance(word_counter_q.sent_objects[-1], EofResult)

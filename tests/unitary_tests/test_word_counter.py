@@ -35,19 +35,14 @@ def word_counter_setup():
     output_queue = FakeQueue()
     worker = WordCounter(
         input_queue=FakeQueue(),
-        eof_exchange=FakeQueue(),
-        eof_publisher=FakeQueue(),
         output_queue=output_queue,
     )
     return worker, output_queue, None
 
 
 def drive_eof(worker, client_id):
-    """Simula el flujo completo de EOF: data broadcast + control + drain."""
-    tlv = EofResult(client_id).to_tlv()
-    worker.process_data_message(tlv, lambda: None, lambda: None)
-    worker.eof_receiver(tlv, lambda: None, lambda: None)
-    worker.input_queue.run_callbacks()
+    """Simula la llegada del token EOF (una réplica, un upstream)."""
+    worker.process_data_message(EofResult(client_id).to_tlv(), lambda: None, lambda: None)
 
 
 def test_word_counter_english_words_emits_individual_counts(word_counter_setup):
@@ -232,13 +227,6 @@ def test_word_counter_eof_propagation(word_counter_setup):
     worker.process_data_message(
         body=eof_msg.to_tlv(), ack=lambda: None, nack=lambda: None
     )
-
-    # El data EOF solo se broadcastea al control exchange
-    assert len(worker.eof_publisher.sent_objects) == 1
-    assert len(output_queue.sent_objects) == 0
-
-    worker.eof_receiver(eof_msg.to_tlv(), lambda: None, lambda: None)
-    worker.input_queue.run_callbacks()
 
     assert len(output_queue.sent_objects) == 1
     assert isinstance(output_queue.sent_objects[0], EofResult)
