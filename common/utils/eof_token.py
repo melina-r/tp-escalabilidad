@@ -1,0 +1,59 @@
+"""Propagación de EOF entre réplicas que comparten una cola de entrada.
+
+El EOF de un cliente se trata como un *token* que circula por la MISMA cola de
+datos hasta que todas las réplicas de la etapa lo vieron:
+
+- Si la réplica no está en `eof.seen`, se anota y cuenta un EOF de upstream
+  para ese cliente. Cuando juntó `upstream_amount` EOFs distintos, el cliente
+  está terminado para esta réplica y se invoca `on_client_finished`.
+- Si todavía faltan réplicas por verlo, se republica en la cola de entrada.
+- Si ya lo vieron todas, se descarta.
+
+Por qué no hay race condition: la cola se consume con `prefetch_count=1` y el
+callback publica sus resultados ANTES de hacer ack. Entonces el broker no le
+entrega el token a una réplica hasta que ésta terminó (y ackeó) el mensaje
+anterior. Todo dato encolado antes del EOF se le entregó a su réplica antes
+que el token, así que cuando una réplica ve el token ya procesó todo lo suyo.
+El orden lo garantiza el broker sobre un único canal, no un timing entre
+conexiones distintas (que era el origen del bug con el exchange de control).
+
+IMPORTANTE: subir el prefetch o ackear antes de publicar rompe la garantía.
+"""
+
+from common.protocol.partial_results import EofResult
+
+
+class EofTokenBarrier:
+    def __init__(self, replica_id, replica_amount, upstream_amount, input_queue):
+        if replica_amount < 1:
+            raise ValueError("replica_amount must be greater than zero")
+        if upstream_amount < 1:
+            raise ValueError("upstream_amount must be greater than zero")
+        if not 0 <= replica_id < replica_amount:
+            raise ValueError(
+                f"replica_id must be in [0, {replica_amount}), got {replica_id}"
+            )
+        self.replica_id = replica_id
+        self.replica_amount = replica_amount
+        self.upstream_amount = upstream_amount
+        self.input_queue = input_queue
+        self._upstream_eofs_by_client = {}
+
+    def on_token(self, eof: EofResult, on_client_finished):
+        """Procesa un EOF recibido de la cola de entrada.
+
+        Debe llamarse desde el callback de consumo, antes del ack.
+        `on_client_finished(client_id)` debe flushear y emitir el EOF propio
+        (con `seen` vacío) hacia la etapa siguiente.
+        """
+        if self.replica_id not in eof.seen:
+            eof.seen.add(self.replica_id)
+            seen_count = self._upstream_eofs_by_client.get(eof.client, 0) + 1
+            if seen_count >= self.upstream_amount:
+                self._upstream_eofs_by_client.pop(eof.client, None)
+                on_client_finished(eof.client)
+            else:
+                self._upstream_eofs_by_client[eof.client] = seen_count
+
+        if len(eof.seen) < self.replica_amount:
+            self.input_queue.send(eof.to_tlv())

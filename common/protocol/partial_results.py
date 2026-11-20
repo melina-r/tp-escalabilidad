@@ -46,19 +46,29 @@ class PartialResult(ABC):
 
 
 class EofResult(PartialResult):
-    def __init__(self, client):
+    """EOF de un cliente.
+
+    `seen` contiene los ids de las réplicas de la etapa consumidora que ya
+    procesaron este EOF. Se usa para hacer circular el EOF como token por la
+    cola de entrada compartida (ver common/utils/eof_token.py). Un EOF recién
+    emitido hacia la etapa siguiente siempre sale con `seen` vacío.
+    """
+
+    def __init__(self, client, seen=()):
         super().__init__(client)
+        self.seen = set(seen)
 
     def to_tlv(self):
-        return serialize_result(
-            TypeResult.EOF,
-            [(FieldType.CLIENT_ID, self.client)],
-        )
+        fields = [(FieldType.CLIENT_ID, self.client)]
+        fields.extend((FieldType.REPLICA_ID, replica) for replica in sorted(self.seen))
+        return serialize_result(TypeResult.EOF, fields)
 
     @staticmethod
     def from_bytes(data, client=None):
-        values = dict(deserialize_result(data, TypeResult.EOF))
-        return EofResult(values[FieldType.CLIENT_ID])
+        fields = deserialize_result(data, TypeResult.EOF)
+        values = dict(fields)
+        seen = [value for field_type, value in fields if field_type == FieldType.REPLICA_ID]
+        return EofResult(values[FieldType.CLIENT_ID], seen)
 
 
 class BatchResult(PartialResult):
