@@ -21,6 +21,9 @@ class FieldType(Enum):
     WORD_COUNT = 12
     BATCH_ITEM = 13
     REPLICA_ID = 14
+    BATCH_ID = 15
+    EMITTER_ID = 16
+    EMITTED_COUNT = 17
 
     def to_bytes(self):
         return self.value.to_bytes(TYPE_SIZE, "big")
@@ -46,6 +49,7 @@ class TypeResult(Enum):
     ARTICLE_WORD_COUNT = 7
     ARTICLE = 8
     BATCH = 9
+    CLIENT_ABORTED = 10
 
     def to_bytes(self):
         return self.value.to_bytes(TYPE_SIZE, "big")
@@ -89,6 +93,8 @@ def deserialize_fields(data):
         FieldType.FR_COUNT,
         FieldType.WORD_COUNT,
         FieldType.REPLICA_ID,
+        FieldType.EMITTER_ID,
+        FieldType.EMITTED_COUNT,
     }
 
     while offset < len(data):
