@@ -38,6 +38,15 @@ def mean_aggregation_setup(monkeypatch):
     )
     return worker, word_counter_queue, article_word_counter_queue, ack_handler
 
+
+def flat_objects(queue):
+    """Aplana los items de los BatchResult emitidos."""
+    return [
+        item
+        for m in queue.sent_objects
+        for item in (m.results if isinstance(m, BatchResult) else [m])
+    ]
+
 def test_mean_aggregation_accumulates_counts(mean_aggregation_setup):
     """Test that the MeanAggregation correctly accumulates counts and emits LongArticle messages."""
     worker, _, _, ack_handler = mean_aggregation_setup
@@ -56,7 +65,7 @@ def test_mean_aggregation_accumulates_counts(mean_aggregation_setup):
     # Process ArticleWordCount messages
     worker.process_message(
         body=BatchResult(
-            "client_1", [article_word_count_1, article_word_count_2]
+            "client_1", [article_word_count_1, article_word_count_2], "test/0"
         ).to_tlv(),
         ack=ack_handler.ack,
         nack=ack_handler.nack,
@@ -83,7 +92,7 @@ def test_mean_aggregation_accumulates_counts(mean_aggregation_setup):
     )
 
     # Check that the output queue has the expected LongArticle messages
-    long_articles = [m for m in worker.output_queue.sent_objects if isinstance(m, LongArticle)]
+    long_articles = [m for m in flat_objects(worker.output_queue) if isinstance(m, LongArticle)]
     assert len(long_articles) == 1
     assert long_articles[0].url == "https://example.com/article3"
 
@@ -135,7 +144,7 @@ def test_mean_aggregation_no_long_articles(mean_aggregation_setup):
     )
 
     # Check that the output queue has no LongArticle messages
-    long_articles = [m for m in worker.output_queue.sent_objects if isinstance(m, LongArticle)]
+    long_articles = [m for m in flat_objects(worker.output_queue) if isinstance(m, LongArticle)]
     assert len(long_articles) == 0
 
 def test_mean_aggregation_without_articles_before_2020(mean_aggregation_setup):
@@ -178,5 +187,5 @@ def test_mean_aggregation_without_articles_before_2020(mean_aggregation_setup):
     )
 
     # Check that the output queue has no LongArticle messages since there are no articles before 2020
-    long_articles = [m for m in worker.output_queue.sent_objects if isinstance(m, LongArticle)]
+    long_articles = [m for m in flat_objects(worker.output_queue) if isinstance(m, LongArticle)]
     assert len(long_articles) == 0

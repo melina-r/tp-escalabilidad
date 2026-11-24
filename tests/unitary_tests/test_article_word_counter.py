@@ -38,12 +38,18 @@ def test_article_word_counter_counts_words_correctly(article_word_counter_setup)
         year=2019,
         words=["shusha", "palace", "garden"],
     )
-    worker.process_data_message(body=cleaned.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack)
+    worker.process_data_message(
+        body=BatchResult("client_1", [cleaned], "test/0").to_tlv(),
+        ack=ack_handler.ack, nack=ack_handler.nack,
+    )
 
     assert ack_handler.acked is True
-    # Nada se envía todavía — el record queda acumulado en el batch
-    assert len(output_queue.sent_objects) == 0
-    record = worker.batches["client_1"][0]
+    # La emisión es inmediata: un batch de entrada -> un batch de salida
+    assert len(output_queue.sent_objects) == 1
+    batch = output_queue.sent_objects[0]
+    assert isinstance(batch, BatchResult)
+    assert len(batch.results) == 1
+    record = batch.results[0]
     assert record.client == "client_1"
     assert record.url == "https://example.com/article1"
     assert record.word_count == 3
@@ -61,23 +67,32 @@ def test_article_word_counter_counts_each_word_once(article_word_counter_setup):
         year=2019,
         words=["shusha", "palace", "shusha"],
     )
-    worker.process_data_message(body=cleaned.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack)
+    worker.process_data_message(
+        body=BatchResult("client_1", [cleaned], "test/0").to_tlv(),
+        ack=ack_handler.ack, nack=ack_handler.nack,
+    )
 
-    assert worker.batches["client_1"][0].word_count == 2
+    assert output_queue.sent_objects[0].results[0].word_count == 2
 
 
 def test_article_word_counter_counts_articles_independently(article_word_counter_setup):
-    """Cada artículo genera su propio record en el batch."""
+    """Cada artículo del batch genera su propio record."""
     worker, output_queue, ack_handler = article_word_counter_setup
 
-    for url, words in [
-        ("https://example.com/a", ["one", "two"]),
-        ("https://example.com/b", ["three"]),
-    ]:
-        cleaned = CleanedWords(client="client_1", in_language="en", url=url, year=2019, words=words)
-        worker.process_data_message(body=cleaned.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack)
+    cleaneds = [
+        CleanedWords(client="client_1", in_language="en", url=url, year=2019, words=words)
+        for url, words in [
+            ("https://example.com/a", ["one", "two"]),
+            ("https://example.com/b", ["three"]),
+        ]
+    ]
+    worker.process_data_message(
+        body=BatchResult("client_1", cleaneds, "test/0").to_tlv(),
+        ack=ack_handler.ack, nack=ack_handler.nack,
+    )
 
-    records = worker.batches["client_1"]
+    assert len(output_queue.sent_objects) == 1
+    records = output_queue.sent_objects[0].results
     assert len(records) == 2
     assert records[0].url == "https://example.com/a"
     assert records[0].word_count == 2
@@ -94,7 +109,10 @@ def test_article_word_counter_publishes_batch_before_eof(article_word_counter_se
         year=2019,
         words=["one", "two"],
     )
-    worker.process_data_message(cleaned.to_tlv(), ack_handler.ack, ack_handler.nack)
+    worker.process_data_message(
+        BatchResult("client_1", [cleaned], "test/0").to_tlv(),
+        ack_handler.ack, ack_handler.nack,
+    )
     drive_eof(worker, "client_1")
 
     messages = output_queue.sent_objects
@@ -103,8 +121,8 @@ def test_article_word_counter_publishes_batch_before_eof(article_word_counter_se
     assert isinstance(messages[-1], EofResult)
 
 
-def test_article_word_counter_flushes_full_batch(article_word_counter_setup, monkeypatch):
-    monkeypatch.setattr("workers.article_word_counter.src.main.BATCH_SIZE", 1)
+def test_article_word_counter_emits_batch_immediately(article_word_counter_setup):
+    """El batch de salida sale con el mensaje de entrada, sin esperar EOF."""
     worker, output_queue, ack_handler = article_word_counter_setup
     cleaned = CleanedWords(
         client="client_1",
@@ -114,7 +132,10 @@ def test_article_word_counter_flushes_full_batch(article_word_counter_setup, mon
         words=["one"],
     )
 
-    worker.process_data_message(cleaned.to_tlv(), ack_handler.ack, ack_handler.nack)
+    worker.process_data_message(
+        BatchResult("client_1", [cleaned], "test/0").to_tlv(),
+        ack_handler.ack, ack_handler.nack,
+    )
 
     messages = output_queue.sent_objects
     assert len(messages) == 1

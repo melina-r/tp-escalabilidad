@@ -35,12 +35,11 @@ def build_year_filter():
     year_filter.next_step_queue = FakeQueue()
     year_filter.input_queue = FakeQueue()
     year_filter.eof_barrier = EofTokenBarrier(0, 1, 1, year_filter.input_queue)
-    year_filter.output_batches = {}
     return year_filter
 
 
 def article_bytes(language="en", date_modified="2019-05-10"):
-    return Article(
+    article =  Article(
         client="client_1",
         url="https://example.com/article",
         date_created="2019-05-10",
@@ -48,7 +47,8 @@ def article_bytes(language="en", date_modified="2019-05-10"):
         in_language=language,
         name="Article",
         abstract="Abstract",
-    ).to_tlv()
+    )
+    return BatchResult("client_1", [article], "test/0").to_tlv()
 
 
 @pytest.mark.parametrize(
@@ -66,9 +66,15 @@ def test_english_article_until_2020_is_emitted_to_both_queues(date_modified):
         ack_handler.nack,
     )
 
-    assert year_filter.output_queue.sent_objects == []  # type: ignore
+    output = year_filter.output_queue.sent_objects  # type: ignore
+    assert len(output) == 1
+    assert isinstance(output[0], BatchResult)
+    assert len(output[0].results) == 1
+    assert isinstance(output[0].results[0], Before2020En)
+
     assert len(year_filter.next_step_queue.sent_objects) == 1  # type: ignore
-    assert isinstance(year_filter.next_step_queue.sent_objects[0], Article)  # type: ignore
+    assert isinstance(year_filter.next_step_queue.sent_objects[0], BatchResult)
+    assert isinstance(year_filter.next_step_queue.sent_objects[0].results[0], Article)
     assert ack_handler.acked
     assert not ack_handler.nacked
 
@@ -78,48 +84,35 @@ def test_english_article_until_2020_is_emitted_to_both_queues(date_modified):
         ack_handler.nack,
     )
     output = year_filter.output_queue.sent_objects  # type: ignore
-    assert isinstance(output[0], BatchResult)
-    assert len(output[0].results) == 1
-    assert isinstance(output[0].results[0], Before2020En)
     assert isinstance(output[1], EofResult)
 
 
-def test_year_filter_flushes_full_output_batch(monkeypatch):
-    monkeypatch.setattr("workers.year_filter.src.main.BATCH_SIZE", 2)
+def test_input_batch_of_articles_emits_one_output_batch():
+    """Un batch de entrada produce un batch de salida inmediato (1-in -> 1-out)."""
     year_filter = build_year_filter()
-
-    for _ in range(2):
-        year_filter.process_data_message(
-            article_bytes(),
-            ack=lambda: None,
-            nack=lambda: None,
+    articles = [
+        Article(
+            client="client_1",
+            url=f"https://example.com/{i}",
+            date_created="2019-05-10",
+            date_modified="2019-05-10",
+            in_language="en",
+            name="Article",
+            abstract="Abstract",
         )
+        for i in range(2)
+    ]
+
+    year_filter.process_data_message(
+        BatchResult("client_1", articles, "test/0").to_tlv(),
+        ack=lambda: None,
+        nack=lambda: None,
+    )
 
     output = year_filter.output_queue.sent_objects  # type: ignore
     assert len(output) == 1
     assert isinstance(output[0], BatchResult)
     assert len(output[0].results) == 2
-
-
-def test_eof_token_flushes_replica_batch_before_eof():
-    year_filter = build_year_filter()
-    year_filter._send_output_data(
-        Before2020En("client_1", "https://example.com/article", "2019-05-10")
-    )
-    ack_handler = FakeAckHandler()
-
-    year_filter.process_data_message(
-        EofResult("client_1").to_tlv(),
-        ack_handler.ack,
-        ack_handler.nack,
-    )
-
-    output = year_filter.output_queue.sent_objects  # type: ignore
-    assert isinstance(output[0], BatchResult)
-    assert isinstance(output[0].results[0], Before2020En)
-    assert isinstance(output[1], EofResult)
-    assert ack_handler.acked
-    assert not ack_handler.nacked
 
 
 def test_eof_token_is_republished_until_every_replica_saw_it():
@@ -167,7 +160,8 @@ def test_article_from_2021_is_only_emitted_to_next_step_queue():
 
     assert year_filter.output_queue.sent_objects == []  # type: ignore
     assert len(year_filter.next_step_queue.sent_objects) == 1  # type: ignore
-    assert isinstance(year_filter.next_step_queue.sent_objects[0], Article)  # type: ignore
+    assert isinstance(year_filter.next_step_queue.sent_objects[0], BatchResult)
+    assert isinstance(year_filter.next_step_queue.sent_objects[0].results[0], Article)
     assert ack_handler.acked
     assert not ack_handler.nacked
 
@@ -186,7 +180,8 @@ def test_french_article_is_only_emitted_to_next_step_queue():
 
     assert year_filter.output_queue.sent_objects == []  # type: ignore
     assert len(year_filter.next_step_queue.sent_objects) == 1  # type: ignore
-    assert isinstance(year_filter.next_step_queue.sent_objects[0], Article)  # type: ignore
+    assert isinstance(year_filter.next_step_queue.sent_objects[0], BatchResult)
+    assert isinstance(year_filter.next_step_queue.sent_objects[0].results[0], Article)
     assert ack_handler.acked
     assert not ack_handler.nacked
 

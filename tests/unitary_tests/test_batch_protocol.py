@@ -15,7 +15,7 @@ def test_batch_result_round_trips_mixed_data_results():
         ArticleWordCount("client_1", "https://example.com", 12, 2019),
     ]
 
-    decoded = from_bytes(BatchResult("client_1", results).to_tlv())
+    decoded = from_bytes(BatchResult("client_1", results, "test/0").to_tlv())
 
     assert isinstance(decoded, BatchResult)
     assert decoded.client == "client_1"
@@ -36,4 +36,4 @@ def test_batch_result_round_trips_mixed_data_results():
 )
 def test_batch_result_rejects_empty_eof_and_mismatched_client_items(items):
     with pytest.raises(ValueError):
-        BatchResult("client_1", items)
+        BatchResult("client_1", items, "test/0")
