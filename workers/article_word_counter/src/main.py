@@ -18,8 +18,6 @@ ID = int(os.getenv("ID", "0"))
 
 class ArticleWordCounter:
     def __init__(self, output_queue=None, input_queue=None):
-        if BATCH_SIZE < 1:
-            raise ValueError("ARTICLE_WORD_COUNTER_BATCH_SIZE must be greater than zero")
         self.input_queue = input_queue or middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
         self.eof_barrier = EofTokenBarrier(ID, ARTICLE_WORD_COUNTER_AMOUNT, WORD_CLEANER_AMOUNT, self.input_queue)
         if output_queue is not None:
