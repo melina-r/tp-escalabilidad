@@ -1,0 +1,28 @@
+import os
+
+
+def atomic_write(path: str, data: bytes) -> None:
+    """Reemplaza el contenido de `path` por `data` de forma atómica y durable.
+
+    Después de una caída, `path` tiene el contenido viejo completo o el nuevo
+    completo, nunca uno parcial. Pasos:
+
+    No soporta escritores concurrentes sobre el mismo `path` (compartirían el
+    `.tmp`); cada nodo escribe sólo su propia carpeta de estado.
+
+    Ejemplo:
+        >>> import pickle
+        >>> state = {"sum": 1234, "n": 10}
+        >>> atomic_write("/state/mean_aggregation_0/client_1/snapshot.bin",
+        ...              pickle.dumps(state))
+        >>> with open("/state/mean_aggregation_0/client_1/snapshot.bin", "rb") as f:
+        ...     pickle.loads(f.read())
+        {'sum': 1234, 'n': 10}
+    """
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as temp_file:
+        temp_file.write(data)
+        temp_file.flush()
+        os.fsync(temp_file.fileno())
+
+    os.replace(tmp, path)
