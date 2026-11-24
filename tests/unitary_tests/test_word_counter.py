@@ -79,10 +79,10 @@ def test_word_counter_multiple_occurrences_counts_once(word_counter_setup):
 
     # 'shusha' aparece 2 veces en el abstract pero cuenta 1 (es el mismo artículo)
     assert msgs["shusha"].count == 1
-    assert msgs["shusha"].lang == {"en": 1}
+    assert msgs["shusha"].lang == {"en": 1, "fr": 0}
 
     assert msgs["palace"].count == 1
-    assert msgs["palace"].lang == {"en": 1}
+    assert msgs["palace"].lang == {"en": 1, "fr": 0}
 
 
 def test_word_counter_french_words_emits_french_language_flag(word_counter_setup):
@@ -109,7 +109,7 @@ def test_word_counter_french_words_emits_french_language_flag(word_counter_setup
     assert msg.client == "client_2"
     assert msg.word == "château"
     assert msg.count == 1
-    assert msg.lang == {"fr": 1}
+    assert msg.lang == {"en": 0, "fr": 1}
 
 
 def test_word_counter_emits_one_partial_per_article_language(word_counter_setup):
@@ -137,8 +137,8 @@ def test_word_counter_emits_one_partial_per_article_language(word_counter_setup)
 
     msgs = sent_word_counts(output_queue)
     assert len(msgs) == 2
-    en_partial = next(m for m in msgs if m.lang == {"en": 1})
-    fr_partial = next(m for m in msgs if m.lang == {"fr": 1})
+    en_partial = next(m for m in msgs if m.lang == {"en": 1, "fr": 0})
+    fr_partial = next(m for m in msgs if m.lang == {"en": 0, "fr": 1})
     assert en_partial.word == fr_partial.word == "palace"
     assert en_partial.count == fr_partial.count == 1
 
@@ -174,7 +174,7 @@ def test_word_counter_emits_partial_per_article(word_counter_setup):
     assert sum(m.count for m in msgs if m.word == "shusha") == 2
     assert sum(m.count for m in msgs if m.word == "palace") == 1
     assert sum(m.count for m in msgs if m.word == "castle") == 1
-    assert all(m.lang == {"en": 1} for m in msgs)
+    assert all(m.lang == {"en": 1, "fr": 0} for m in msgs)
 
 
 def test_word_counter_empty_words_list_emits_nothing(word_counter_setup):

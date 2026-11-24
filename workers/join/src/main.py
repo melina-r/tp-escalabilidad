@@ -107,7 +107,7 @@ class Join:
         )[:20]
         logging.info(f"[JOIN] flush for {client_id}: {[w.word for w in top_20_words]}")
         # Enviar resultados al output_queue
-        results = [SharedWord(c, w.word) for w in shared_words] + \
+        results = [SharedWord(w.client, w.word) for w in shared_words] + \
             [Top20(w.client, w.word, w.count) for w in top_20_words]
         for i, item in enumerate(results):
             self.output_queue.send(BatchResult(client_id, [item], f"join_{ID}/{i}").to_tlv())

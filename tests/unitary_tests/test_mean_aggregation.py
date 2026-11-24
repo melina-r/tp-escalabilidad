@@ -71,7 +71,7 @@ def test_mean_aggregation_accumulates_counts(mean_aggregation_setup):
         nack=ack_handler.nack,
     )
     worker.process_message(
-        body=article_word_count_3.to_tlv(),
+        body=BatchResult("client_1", [article_word_count_3], "test/1").to_tlv(),
         ack=ack_handler.ack,
         nack=ack_handler.nack,
     )
@@ -113,17 +113,11 @@ def test_mean_aggregation_no_long_articles(mean_aggregation_setup):
 
     # Process ArticleWordCount messages
     worker.process_message(
-        body=article_word_count_1.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack,
-    )
-    worker.process_message(
-        body=article_word_count_2.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack,
-    )
-    worker.process_message(
-        body=article_word_count_3.to_tlv(),
+        body=BatchResult(
+            "client_1",
+            [article_word_count_1, article_word_count_2, article_word_count_3],
+            "test/0",
+        ).to_tlv(),
         ack=ack_handler.ack,
         nack=ack_handler.nack,
     )
@@ -161,12 +155,9 @@ def test_mean_aggregation_without_articles_before_2020(mean_aggregation_setup):
 
     # Process ArticleWordCount messages
     worker.process_message(
-        body=article_word_count_1.to_tlv(),
-        ack=ack_handler.ack,
-        nack=ack_handler.nack,
-    )
-    worker.process_message(
-        body=article_word_count_2.to_tlv(),
+        body=BatchResult(
+            "client_1", [article_word_count_1, article_word_count_2], "test/0"
+        ).to_tlv(),
         ack=ack_handler.ack,
         nack=ack_handler.nack,
     )
