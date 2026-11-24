@@ -11,6 +11,7 @@ class MsgType:
     END_OF_RECORDS = 4
     ARTICLE_BATCH = 5
     RESULT_BATCH = 6
+    HELLO = 7
 
 
 def serialize_uint32(u):

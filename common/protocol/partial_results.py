@@ -54,12 +54,20 @@ class EofResult(PartialResult):
     emitido hacia la etapa siguiente siempre sale con `seen` vacío.
     """
 
-    def __init__(self, client, seen=()):
+    def __init__(self, client, seen=(), emitter_id=-1, emitted=None):
         super().__init__(client)
         self.seen = set(seen)
+        self.emitter_id = emitter_id
+        self.emitted = emitted
 
     def to_tlv(self):
-        fields = [(FieldType.CLIENT_ID, self.client)]
+        fields = [
+            (FieldType.CLIENT_ID, self.client),
+            (FieldType.EMITTER_ID, self.emitter_id),
+        ]
+        if self.emitted is not None:
+            fields.append((FieldType.EMITTED_COUNT, self.emitted))
+
         fields.extend((FieldType.REPLICA_ID, replica) for replica in sorted(self.seen))
         return serialize_result(TypeResult.EOF, fields)
 
@@ -72,7 +80,7 @@ class EofResult(PartialResult):
 
 
 class BatchResult(PartialResult):
-    def __init__(self, client, results):
+    def __init__(self, client, results, batch_id):
         super().__init__(client)
         if not results:
             raise ValueError("BatchResult must contain at least one result")
@@ -84,9 +92,10 @@ class BatchResult(PartialResult):
         ):
             raise ValueError("Batch items must be non-EOF results for the same client")
         self.results = list(results)
+        self.batch_id = batch_id
 
     def to_tlv(self):
-        fields = [(FieldType.CLIENT_ID, self.client)]
+        fields = [(FieldType.CLIENT_ID, self.client), (FieldType.BATCH_ID, self.batch_id)]
         fields.extend(
             (FieldType.BATCH_ITEM, result.to_tlv()) for result in self.results
         )
@@ -266,6 +275,21 @@ class LongArticle(PartialResult):
         except KeyError as error:
             raise ValueError("Missing required fields for LongArticle") from error
 
+class ClientAborted(PartialResult):
+    """El cliente murió sin EOF: cada etapa descarta su estado y reenvia."""
+    def __init__(self, client):
+        super().__init__(client)
+
+    def to_tlv(self):
+        return serialize_result(
+            TypeResult.CLIENT_ABORTED, [(FieldType.CLIENT_ID, self.client)]
+        )
+    
+    @staticmethod
+    def from_bytes(data):
+        fields = deserialize_result(data, TypeResult.CLIENT_ABORTED)
+        return ClientAborted(dict(fields)[FieldType.CLIENT_ID])
+
 
 class CleanedWords(PartialResult):
     def __init__(self, client, in_language, url, year, words):
@@ -391,6 +415,7 @@ RESULT_DESERIALIZERS = {
     TypeResult.CLEANED_WORDS: CleanedWords.from_bytes,
     TypeResult.WORD_COUNT: WordCount.from_bytes,
     TypeResult.ARTICLE_WORD_COUNT: ArticleWordCount.from_bytes,
+    TypeResult.CLIENT_ABORTED: ClientAborted.from_bytes,
 }
 
 

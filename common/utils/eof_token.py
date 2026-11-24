@@ -48,12 +48,13 @@ class EofTokenBarrier:
         """
         if self.replica_id not in eof.seen:
             eof.seen.add(self.replica_id)
-            seen_count = self._upstream_eofs_by_client.get(eof.client, 0) + 1
-            if seen_count >= self.upstream_amount:
+            emitters = self._upstream_eofs_by_client.get(eof.client, set())
+            if eof.emitter_id not in emitters:
+                emitters.add(eof.emitter_id)
+                # atomic write
+            if len(emitters) >= self.upstream_amount:
                 self._upstream_eofs_by_client.pop(eof.client, None)
                 on_client_finished(eof.client)
-            else:
-                self._upstream_eofs_by_client[eof.client] = seen_count
 
         if len(eof.seen) < self.replica_amount:
             self.input_queue.send(eof.to_tlv())
