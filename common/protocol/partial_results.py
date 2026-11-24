@@ -61,14 +61,12 @@ class EofResult(PartialResult):
         self.emitted = emitted
 
     def to_tlv(self):
-        fields = [
-            (FieldType.CLIENT_ID, self.client),
-            (FieldType.EMITTER_ID, self.emitter_id),
-        ]
+        fields = [(FieldType.CLIENT_ID, self.client)]
+        if self.emitter_id >= 0:
+            fields.append((FieldType.EMITTER_ID, self.emitter_id))
         if self.emitted is not None:
             fields.append((FieldType.EMITTED_COUNT, self.emitted))
-
-        fields.extend((FieldType.REPLICA_ID, replica) for replica in sorted(self.seen))
+        fields.extend([(FieldType.REPLICA_ID, replica_id) for replica_id in self.seen])
         return serialize_result(TypeResult.EOF, fields)
 
     @staticmethod
@@ -76,7 +74,7 @@ class EofResult(PartialResult):
         fields = deserialize_result(data, TypeResult.EOF)
         values = dict(fields)
         seen = [value for field_type, value in fields if field_type == FieldType.REPLICA_ID]
-        return EofResult(values[FieldType.CLIENT_ID], seen)
+        return EofResult(values[FieldType.CLIENT_ID], seen, values.get(FieldType.EMITTER_ID, -1), values.get(FieldType.EMITTED_COUNT))
 
 
 class BatchResult(PartialResult):
@@ -115,7 +113,7 @@ class BatchResult(PartialResult):
             if field_type == FieldType.BATCH_ITEM
         ]
         try:
-            return BatchResult(client, items)
+            return BatchResult(client, items, values.get(FieldType.BATCH_ID))
         except ValueError as error:
             raise ValueError("Invalid BatchResult items") from error
 

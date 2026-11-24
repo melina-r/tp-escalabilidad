@@ -11,6 +11,7 @@ MOM_HOST = os.getenv("MOM_HOST", "localhost")
 OUTPUT_QUEUE = os.getenv("OUTPUT_QUEUE", "mean_aggregation_queue")
 UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "0"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
+BATCH_SIZE = int(os.getenv("BATCH_SIZE", "100"))
 
 
 class MeanAggregation:
@@ -40,19 +41,19 @@ class MeanAggregation:
         if state["n"] > 0:
             mean = state["sum"] / state["n"]
 
-            for url, count in state["buffer"]:
+            for i, (url, count) in enumerate(state["buffer"]):
                 if count > mean:
-                    self.output_queue.send(partial_results.LongArticle(client_id, url, count).to_tlv())
+                    self.output_queue.send(partial_results.BatchResult(client_id, [partial_results.LongArticle(client_id, url, count)], f"mean_agg_{ID}/{i}").to_tlv())
         else:
             logging.warning(f"[MEAN_AGG] Client {client_id} without articles before 2020 - undefined mean")
 
-        self.output_queue.send(partial_results.EofResult(client_id).to_tlv())
+        self.output_queue.send(partial_results.EofResult(client_id, emitter_id=ID).to_tlv())
         self.eof_by_client.pop(client_id, None)
 
     def process_message(self, body, ack, nack):
         try:
             result = partial_results.from_bytes(body)
-        except ValueError as e:
+        except ValueError:
             nack()
             return
 
@@ -66,8 +67,6 @@ class MeanAggregation:
                 return
             for item in result.results:
                 self._process_data(item)
-        elif isinstance(result, partial_results.ArticleWordCount):
-            self._process_data(result)
         elif isinstance(result, partial_results.EofResult):
             self._process_eof(result.client)
         else:

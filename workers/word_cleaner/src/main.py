@@ -39,15 +39,15 @@ class WordCleaner:
         batch = self.batches.setdefault(result.client, [])
         batch.append(result)
         if len(batch) >= BATCH_SIZE:
-            self.flush(result.client)
+            self.flush(BatchResult(result.client, batch, f"{ID}.0"))
 
-    def flush(self, client_id):
-        batch = self.batches.get(client_id, [])
+    def flush(self, result):
+        batch = self.batches.get(result.client, [])
         if batch:
-            payload = partial_results.BatchResult(client_id, batch).to_tlv()
+            payload = result.to_tlv()
             self.output_word_counter.send(payload)
             self.output_article_counter.send(payload)
-            self.batches[client_id] = []
+            self.batches[result.client] = []
 
     def process_data_message(self, body, ack, nack):
         try:
@@ -60,25 +60,33 @@ class WordCleaner:
         if isinstance(result, partial_results.EofResult):
             logging.info("Received EOF token")
             self.eof_barrier.on_token(result, self._forward_eof)
-        elif isinstance(result, partial_results.Article):
-            article = result
-            if article.in_language not in ["en", "fr"]:
-                ack()
-                return
-            if article.abstract:
+        elif isinstance(result, partial_results.BatchResult):
+            outs = []
+            for article in result.results:
+                if not isinstance(article, partial_results.Article):
+                    continue
+                if article.in_language not in ["en", "fr"] or not article.abstract:
+                    continue
                 year = int(article.date_modified.split('-')[0])
                 words = extract_non_stopwords(article.abstract)
                 out = partial_results.CleanedWords(
                     article.client, article.in_language, article.url, year, words
                 )
-                self._queue_results(out)
+                outs.append(out)
+            if outs:
+                payload = partial_results.BatchResult(
+                    result.client, outs, f"{result.batch_id}.0"
+                ).to_tlv()
+                self.output_word_counter.send(payload)
+                self.output_article_counter.send(payload)
+        else:
+            logging.error(f"Unknown message type: {type(result)}")
+            nack()
+            return
         ack()
 
     def _forward_eof(self, client_id):
-        logging.info(f"Forwarding EOF for client {client_id}")
-        self.flush(client_id)
-        self.batches.pop(client_id, None)
-        eof = partial_results.EofResult(client_id).to_tlv()
+        eof = partial_results.EofResult(client_id, emitter_id=ID).to_tlv()
         self.output_article_counter.send(eof)
         self.output_word_counter.send(eof)
 
