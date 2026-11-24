@@ -5,7 +5,7 @@ def atomic_write(path: str, data: bytes) -> None:
     """Reemplaza el contenido de `path` por `data` de forma atómica y durable.
 
     Después de una caída, `path` tiene el contenido viejo completo o el nuevo
-    completo, nunca uno parcial. Pasos:
+    completo, nunca uno parcial. 
 
     No soporta escritores concurrentes sobre el mismo `path` (compartirían el
     `.tmp`); cada nodo escribe sólo su propia carpeta de estado.
@@ -26,3 +26,10 @@ def atomic_write(path: str, data: bytes) -> None:
         os.fsync(temp_file.fileno())
 
     os.replace(tmp, path)
+
+    if os.name != "nt":
+        dir_fd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
