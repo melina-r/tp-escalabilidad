@@ -33,25 +33,10 @@ class YearFilter:
         self.eof_barrier = EofTokenBarrier(
             ID, YEAR_FILTER_AMOUNT, UPSTREAM_AMOUNT, self.input_queue
         )
-        self.output_batches = {}
-
-    def _send_output_data(self, result):
-        batch = self.output_batches.setdefault(result.client, [])
-        batch.append(result)
-        if len(batch) >= BATCH_SIZE:
-            self._flush_output_batch(result.client)
-
-    def _flush_output_batch(self, client_id):
-        batch = self.output_batches.get(client_id, [])
-        if batch:
-            self.output_queue.send(BatchResult(client_id, batch).to_tlv())
-            self.output_batches[client_id] = []
-
+       
     def _finish_client(self, client_id):
         """Esta réplica ya procesó todos los artículos del cliente: cerrar."""
-        self._flush_output_batch(client_id)
-        self.output_batches.pop(client_id, None)
-        eof = EofResult(client_id).to_tlv()
+        eof = EofResult(client_id, emitter_id=ID).to_tlv()
         self.output_queue.send(eof)
         self.next_step_queue.send(eof)
 
@@ -68,9 +53,7 @@ class YearFilter:
             ack()
             return
 
-        if isinstance(input_result, Article):
-            articles = [input_result]
-        elif isinstance(input_result, BatchResult):
+        if isinstance(input_result, BatchResult):
             articles = input_result.results
         else:
             logging.error(
@@ -80,6 +63,7 @@ class YearFilter:
             nack()
             return
 
+        before2020, forwarded = [], []
         for article in articles:
             if not isinstance(article, Article):
                 continue
@@ -91,13 +75,12 @@ class YearFilter:
                 continue
 
             if year <= 2020 and article.in_language == "en":
-                self._send_output_data(
-                    Before2020En(
-                        article.client, article.url, article.date_modified
-                    )
-                )
-
-            self.next_step_queue.send(article.to_tlv())
+                before2020.append(Before2020En(article.client, article.url, article.date_modified))
+            forwarded.append(article)
+        if before2020:
+            self.output_queue.send(BatchResult(article.client, before2020, f"{input_result.batch_id}.0").to_tlv())
+        if forwarded:
+            self.next_step_queue.send(BatchResult(article.client, forwarded, f"{input_result.batch_id}.1").to_tlv())
         ack()
 
     def handle_sigterm(self, signum, frame):

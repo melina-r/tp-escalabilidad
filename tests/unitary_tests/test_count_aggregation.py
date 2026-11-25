@@ -45,7 +45,7 @@ def test_count_aggregation_accumulates_counts(count_aggregation_setup, monkeypat
 
     # Process a batched message and a standalone message for compatibility.
     worker.process_message(
-        body=BatchResult("client_1", [word_count_1, word_count_2]).to_tlv(),
+        body=BatchResult("client_1", [word_count_1, word_count_2], "test/0").to_tlv(),
         ack=ack_handler.ack,
         nack=ack_handler.nack,
     )

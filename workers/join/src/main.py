@@ -20,6 +20,8 @@ MOM_HOST = os.environ.get("MOM_HOST", "localhost")
 INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "join_input")  # word_counter_output
 OUTPUT_QUEUE = os.environ.get("OUTPUT_QUEUE", "join_output")  # gateway input
 UPSTREAM_AMOUNT = int(os.environ.get("UPSTREAM_AMOUNT", "1"))
+ID = int(os.environ.get("ID", "0"))
+
 
 class Join:
     def __init__(self, input_queue=None, output_queue=None):
@@ -105,13 +107,12 @@ class Join:
         )[:20]
         logging.info(f"[JOIN] flush for {client_id}: {[w.word for w in top_20_words]}")
         # Enviar resultados al output_queue
-        for word_count in shared_words:
-            self.output_queue.send(SharedWord(word_count.client, word_count.word).to_tlv())
+        results = [SharedWord(w.client, w.word) for w in shared_words] + \
+            [Top20(w.client, w.word, w.count) for w in top_20_words]
+        for i, item in enumerate(results):
+            self.output_queue.send(BatchResult(client_id, [item], f"join_{ID}/{i}").to_tlv())
 
-        for word_count in top_20_words:
-            self.output_queue.send(Top20(word_count.client, word_count.word, word_count.count).to_tlv())
-
-        self.output_queue.send(eof_result.to_tlv())
+        self.output_queue.send(EofResult(client_id, emitter_id=ID).to_tlv())
         del self.words_by_client[client_id]
         del self.eof_by_client[client_id]
         self.flushed_clients.add(client_id)

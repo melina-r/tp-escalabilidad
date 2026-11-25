@@ -3,7 +3,6 @@ from asyncio import IncompleteReadError
 UINT32_SIZE = 4
 QUERY_ID_SIZE = 1
 
-
 class MsgType:
     ARTICLE = 1
     RESULT = 2
@@ -12,7 +11,6 @@ class MsgType:
     ARTICLE_BATCH = 5
     RESULT_BATCH = 6
     HELLO = 7
-
 
 def serialize_uint32(u):
     return u.to_bytes(UINT32_SIZE, "big")
@@ -97,8 +95,11 @@ RECV_MSG_HANDLERS = {
     MsgType.END_OF_RECORDS: _recv_empty,
     MsgType.ARTICLE_BATCH: _recv_article_batch,
     MsgType.RESULT_BATCH: _recv_result_batch,
+    MsgType.HELLO: _recv_string,
 }
 
+def _write_hello(buf, client_id):
+    _write_string(buf, client_id)
 
 def result_rows(msg_type, body):
     """Aplana RESULT y RESULT_BATCH a una lista de (query_id, fields)."""
@@ -162,6 +163,7 @@ SEND_MSG_HANDLERS = {
     MsgType.RESULT_BATCH: _write_result_batch,
     MsgType.ACK: _write_empty,
     MsgType.END_OF_RECORDS: _write_empty,
+    MsgType.HELLO: _write_hello,
 }
 
 
