@@ -10,6 +10,7 @@ def test_gateway_expands_batch_results_in_order():
             Before2020En("client_1", "https://example.com/a", "2019-01-01"),
             Top20("client_1", "word", 42),
         ],
+        "gateway/0",
     )
 
     messages = handler.process_pipeline_messages(batch.to_tlv())

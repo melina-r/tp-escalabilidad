@@ -17,7 +17,7 @@ Funcionamiento esperado:
 """
 import pytest
 
-from common.protocol.partial_results import Article, CleanedWords, EofResult
+from common.protocol.partial_results import Article, BatchResult, CleanedWords, EofResult
 from tests.utils.fakes import FakeAckHandler, FakeQueue
 from workers.word_cleaner.src.main import WordCleaner
 import workers.word_cleaner.src.main as cleaner_main
@@ -26,7 +26,6 @@ import workers.word_cleaner.src.main as cleaner_main
 @pytest.fixture
 def word_cleaner_setup(monkeypatch):
     """Fixture que crea las colas fake y la instancia de WordCleaner."""
-    monkeypatch.setattr(cleaner_main, "BATCH_SIZE", 1)
     monkeypatch.setattr(cleaner_main, "UPSTREAM_AMOUNT", 1)
     monkeypatch.setattr(cleaner_main, "WORD_CLEANER_AMOUNT", 1)
     monkeypatch.setattr(cleaner_main, "ID", 0)
@@ -57,7 +56,7 @@ def test_word_cleaner_english_stopwords_and_lowercasing(word_cleaner_setup):
     )
 
     worker.process_data_message(
-        body=article.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+        body=BatchResult("client_1", [article], "test/0").to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     assert ack_handler.acked is True
@@ -87,7 +86,7 @@ def test_word_cleaner_french_stopwords_and_lowercasing(word_cleaner_setup):
     )
 
     worker.process_data_message(
-        body=article.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+        body=BatchResult("client_1", [article], "test/0").to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     assert ack_handler.acked is True
@@ -117,7 +116,7 @@ def test_word_cleaner_numbers_are_filtered_out(word_cleaner_setup):
     )
 
     worker.process_data_message(
-        body=article.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+        body=BatchResult("client_1", [article], "test/0").to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     assert ack_handler.acked is True
@@ -147,7 +146,7 @@ def test_word_duplicates_are_not_removed(word_cleaner_setup):
     )
 
     worker.process_data_message(
-        body=article.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+        body=BatchResult("client_1", [article], "test/0").to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     assert ack_handler.acked is True
@@ -179,7 +178,7 @@ def test_word_cleaner_unsupported_language_emits_nothing(word_cleaner_setup):
     )
 
     worker.process_data_message(
-        body=article.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
+        body=BatchResult("client_1", [article], "test/0").to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
     # Debe confirmar el mensaje pero sin enviarlo a los siguientes workers
@@ -219,9 +218,9 @@ def test_word_cleaner_waits_for_every_upstream_eof(monkeypatch):
         output_article_counter=FakeQueue(),
     )
 
-    worker.process_data_message(EofResult("client_1").to_tlv(), lambda: None, lambda: None)
+    worker.process_data_message(EofResult("client_1", emitter_id=0).to_tlv(), lambda: None, lambda: None)
     assert word_counter_q.sent_objects == []
     assert worker.input_queue.sent_objects[0].seen == {0}
 
-    worker.process_data_message(EofResult("client_1").to_tlv(), lambda: None, lambda: None)
+    worker.process_data_message(EofResult("client_1", emitter_id=1).to_tlv(), lambda: None, lambda: None)
     assert isinstance(word_counter_q.sent_objects[-1], EofResult)

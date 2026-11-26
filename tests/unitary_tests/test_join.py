@@ -12,6 +12,15 @@ from tests.utils.fakes import FakeAckHandler, FakeQueue
 from workers.join.src.main import Join
 
 
+def flat_objects(queue):
+    """Aplana los items de los BatchResult emitidos."""
+    return [
+        item
+        for m in queue.sent_objects
+        for item in (m.results if isinstance(m, BatchResult) else [m])
+    ]
+
+
 @pytest.fixture
 def join_setup(monkeypatch):
     """Fixture que inicializa el worker Join con su cola fake y handler de ACK."""
@@ -55,7 +64,7 @@ def test_join_q3_shared_words_filter_on_eof(join_setup):
     )
 
     worker.process_data_message(
-        BatchResult("client_1", [msg_hotel, msg_apple, msg_croissant]).to_tlv(),
+        BatchResult("client_1", [msg_hotel, msg_apple, msg_croissant], "test/0").to_tlv(),
         ack=lambda: None,
         nack=lambda: None,
     )
@@ -69,9 +78,7 @@ def test_join_q3_shared_words_filter_on_eof(join_setup):
     assert ack_handler.acked is True
 
     # Filtrar únicamente los objetos de tipo SharedWord (Q3)
-    shared_words = [
-        obj for obj in results_queue.sent_objects if isinstance(obj, SharedWord)
-    ]
+    shared_words = [obj for obj in flat_objects(results_queue) if isinstance(obj, SharedWord)]
 
     assert len(shared_words) == 1
     assert shared_words[0].word == "hotel"
@@ -95,7 +102,7 @@ def test_join_q4_top_20_words_ordering_and_limit(join_setup):
     )
 
     # Filtrar resultados de Q4 (TopWord)
-    top_words = [obj for obj in results_queue.sent_objects if isinstance(obj, Top20)]
+    top_words = [obj for obj in flat_objects(results_queue) if isinstance(obj, Top20)]
 
     # Verificar que solo emite exactamente 20 palabras
     assert len(top_words) == 20

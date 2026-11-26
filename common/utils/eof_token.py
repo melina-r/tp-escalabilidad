@@ -48,7 +48,7 @@ class EofTokenBarrier:
         """
         if self.replica_id not in eof.seen:
             eof.seen.add(self.replica_id)
-            emitters = self._upstream_eofs_by_client.get(eof.client, set())
+            emitters = self._upstream_eofs_by_client.setdefault(eof.client, set())
             if eof.emitter_id not in emitters:
                 emitters.add(eof.emitter_id)
                 # atomic write

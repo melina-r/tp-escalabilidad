@@ -31,39 +31,8 @@ class WordCounter:
             for i in range(AGGREGATION_AMOUNT):
                 self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
 
-        self.amount_by_word = {}
-
-
-    def _process_data(self, cleaned):
-        for word in set(cleaned.words):
-            key = (cleaned.client, word)
-            self.amount_by_word[key] = self.amount_by_word.get(
-                key, partial_results.WordCount(cleaned.client, word, 0)
-            ) + partial_results.WordCount(cleaned.client, word, 1, {cleaned.in_language: 1})
-
     def _process_eof(self, client_id):
-        logging.info(f"[WORD_COUNTER] Broadcasting EOF for client {client_id}")
-        items_by_target = {}
-        for (c_id, word), final_word_item in self.amount_by_word.items():
-            if c_id != client_id:
-                continue
-            target = crc32(word.encode("utf-8")) % len(self.data_output_exchange)
-            items_by_target.setdefault(target, []).append(final_word_item)
-
-        for target, items in items_by_target.items():
-            for offset in range(0, len(items), BATCH_SIZE):
-                batch = partial_results.BatchResult(
-                    client_id, items[offset : offset + BATCH_SIZE]
-                )
-                self.data_output_exchange[target].send(batch.to_tlv())
-
-        # After sending all client_id's data, delete it
-        finished_keys = [k for k in self.amount_by_word if k[0] == client_id]
-        for k in finished_keys:
-            del self.amount_by_word[k]
-
-        logging.info(f"[WORD_COUNTER] Broadcasting EOF message for client {client_id}")
-        eof = partial_results.EofResult(client_id).to_tlv()
+        eof = partial_results.EofResult(client_id, emitter_id=ID).to_tlv()
         for data_output_exchange in self.data_output_exchange:
             data_output_exchange.send(eof)
 
@@ -81,10 +50,19 @@ class WordCounter:
 
         elif isinstance(result, partial_results.BatchResult):
             logging.info("Received cleaned words")
-            for item in result.results:
-                self._process_data(item)
-        elif isinstance(result, partial_results.CleanedWords):
-            self._process_data(result)
+            items_by_target = {}
+            for cleaned in result.results:
+                if not isinstance(cleaned, partial_results.CleanedWords):
+                    continue
+                for word in set(cleaned.words):
+                    wc = partial_results.WordCount(
+                        cleaned.client, word, 1, {cleaned.in_language: 1}
+                    )
+                    target = crc32(word.encode("utf-8")) % len(self.data_output_exchange)
+                    items_by_target.setdefault(target, []).append(wc)
+            for target, items in items_by_target.items():
+                self.data_output_exchange[target].send(
+                    partial_results.BatchResult(result.client, items, f"{result.batch_id}.{target}").to_tlv())
         else:
             logging.error(f"Unknown message type: {type(result)}")
             nack()

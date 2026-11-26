@@ -12,17 +12,12 @@ MOM_HOST = os.getenv("MOM_HOST", "localhost")
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "article_words_queue")
 AGGREGATION_AMOUNT = int(os.getenv("AGGREGATION_AMOUNT", "2"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
-BATCH_SIZE = int(
-    os.getenv("ARTICLE_WORD_COUNTER_BATCH_SIZE", os.getenv("BATCH_SIZE", "100"))
-)
 WORD_CLEANER_AMOUNT = int(os.getenv("WORD_CLEANER_AMOUNT", "1"))
 ARTICLE_WORD_COUNTER_AMOUNT = int(os.getenv("ARTICLE_WORD_COUNTER_AMOUNT", "1"))
 ID = int(os.getenv("ID", "0"))
 
 class ArticleWordCounter:
     def __init__(self, output_queue=None, input_queue=None):
-        if BATCH_SIZE < 1:
-            raise ValueError("ARTICLE_WORD_COUNTER_BATCH_SIZE must be greater than zero")
         self.input_queue = input_queue or middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
         self.eof_barrier = EofTokenBarrier(ID, ARTICLE_WORD_COUNTER_AMOUNT, WORD_CLEANER_AMOUNT, self.input_queue)
         if output_queue is not None:
@@ -32,32 +27,12 @@ class ArticleWordCounter:
             for i in range(AGGREGATION_AMOUNT):
                 self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
 
-        self.batches = {}
-
-    def _process_data(self, cleaned):
-        record = partial_results.ArticleWordCount(
-            cleaned.client, cleaned.url, len(set(cleaned.words)), cleaned.year
-        )
-        self.batches.setdefault(cleaned.client, []).append(record)
-        if len(self.batches[cleaned.client]) >= BATCH_SIZE:
-            self._flush_batch(cleaned.client)
 
     def _process_eof(self, client_id):
-        self._flush_batch(client_id)                          # resto del batch pendiente
         target = crc32(client_id.encode("utf-8")) % AGGREGATION_AMOUNT
-        eof = partial_results.EofResult(client_id).to_tlv()
+        eof = partial_results.EofResult(client_id, emitter_id=ID).to_tlv()
         self.data_output_exchange[target].send(eof)           # EOF SOLO a su réplica
-        self.batches.pop(client_id, None)
 
-    def _flush_batch(self, client_id):
-        batch = self.batches.get(client_id, [])
-        if not batch:
-            return
-        target = crc32(client_id.encode("utf-8")) % AGGREGATION_AMOUNT
-        self.data_output_exchange[target].send(
-            partial_results.BatchResult(client_id, batch).to_tlv()
-        )
-        self.batches[client_id] = []
 
     def process_data_message(self, body, ack, nack):
         try:
@@ -72,12 +47,18 @@ class ArticleWordCounter:
             self.eof_barrier.on_token(result, self._process_eof)
 
         elif isinstance(result, partial_results.BatchResult):
-            logging.info("Received cleaned words")
-            for item in result.results:
-                self._process_data(item)
-
-        elif isinstance(result, partial_results.CleanedWords):
-            self._process_data(result)
+            records = [
+                partial_results.ArticleWordCount(
+                    it.client, it.url, len(set(it.words)), it.year
+                )
+                for it in result.results
+                if isinstance(it, partial_results.CleanedWords)
+            ]
+            if records:
+                target = crc32(result.client.encode("utf-8")) % AGGREGATION_AMOUNT
+                self.data_output_exchange[target].send(
+                    partial_results.BatchResult(result.client, records, f"{result.batch_id}.{target}").to_tlv()
+                )
 
         else:
             logging.error(f"Unknown message type: {type(result)}")

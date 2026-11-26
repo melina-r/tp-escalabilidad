@@ -77,15 +77,15 @@ def test_client_finishes_only_after_one_token_per_upstream_replica():
     barrier = EofTokenBarrier(0, 2, 3, queue)
     finished = []
 
-    barrier.on_token(EofResult("client_1"), finished.append)
-    barrier.on_token(EofResult("client_1"), finished.append)
+    barrier.on_token(EofResult("client_1", emitter_id=0), finished.append)
+    barrier.on_token(EofResult("client_1", emitter_id=1), finished.append)
     assert finished == []
 
     # Un token que esta réplica ya vio no cuenta de nuevo.
     barrier.on_token(EofResult("client_1", seen=[0]), finished.append)
     assert finished == []
 
-    barrier.on_token(EofResult("client_1", seen=[1]), finished.append)
+    barrier.on_token(EofResult("client_1", seen=[1], emitter_id=2), finished.append)
     assert finished == ["client_1"]
 
 
@@ -94,9 +94,9 @@ def test_clients_are_tracked_independently():
     barrier = EofTokenBarrier(0, 1, 2, queue)
     finished = []
 
-    barrier.on_token(EofResult("client_1"), finished.append)
-    barrier.on_token(EofResult("client_2"), finished.append)
-    barrier.on_token(EofResult("client_2"), finished.append)
+    barrier.on_token(EofResult("client_1", emitter_id=0), finished.append)
+    barrier.on_token(EofResult("client_2", emitter_id=0), finished.append)
+    barrier.on_token(EofResult("client_2", emitter_id=1), finished.append)
 
     assert finished == ["client_2"]
 
@@ -108,7 +108,7 @@ def test_token_visits_every_replica_through_shared_queue():
     finished = {i: [] for i in range(replicas)}
     barriers = [EofTokenBarrier(i, replicas, 1, shared_queue) for i in range(replicas)]
 
-    shared_queue.send(EofResult("client_1").to_tlv())
+    shared_queue.send(EofResult("client_1", emitter_id=0).to_tlv())
     # Reparto adverso: la réplica 0 recibe el token varias veces seguidas.
     consumers = iter([0, 0, 0, 1, 1, 2])
     while shared_queue.sent_bytes:

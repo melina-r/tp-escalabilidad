@@ -32,7 +32,7 @@ def _shutdown_socket(sock):
 def handle_client_request(sock_fd, client_id, shutdown_event, send_lock):
     # Reconstruir el socket individual en este proceso a partir del descriptor
     client_socket = socket.fromfd(sock_fd, socket.AF_INET, socket.SOCK_STREAM)
-
+    seq = 0
     # El proceso hijo hereda el handler del padre: lo reemplazamos por uno propio.
     # Cerrar el socket desbloquea el recv() en el que suele estar esperando.
     def on_signal(signum, frame):
@@ -53,7 +53,8 @@ def handle_client_request(sock_fd, client_id, shutdown_event, send_lock):
             if msg_type == ext.MsgType.ARTICLE:
                 batch.append(handler.parse_article(body))
                 if len(batch) >= BATCH_SIZE:
-                    input_queue.send(BatchResult(client_id, batch).to_tlv())
+                    input_queue.send(BatchResult(client_id, batch, f"gateway/{seq}").to_tlv())
+                    seq += 1
                     batch.clear()
                 with send_lock:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
@@ -61,7 +62,8 @@ def handle_client_request(sock_fd, client_id, shutdown_event, send_lock):
 
             if msg_type == ext.MsgType.END_OF_RECORDS:
                 if batch:
-                    input_queue.send(BatchResult(client_id, batch).to_tlv())
+                    input_queue.send(BatchResult(client_id, batch, f"gateway/{seq}").to_tlv())
+                    seq += 1
                 input_queue.send(handler.create_eof().to_tlv())
                 with send_lock:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
@@ -71,7 +73,8 @@ def handle_client_request(sock_fd, client_id, shutdown_event, send_lock):
                 for fields in body:                      # body = list[list[str]]
                     batch.append(handler.parse_article(fields))
                     if len(batch) >= BATCH_SIZE:
-                        input_queue.send(BatchResult(client_id, batch).to_tlv())
+                        input_queue.send(BatchResult(client_id, batch, f"gateway/{seq}").to_tlv())
+                        seq += 1   
                         batch.clear()
                 with send_lock:
                     ext.send_msg(client_socket, ext.MsgType.ACK)

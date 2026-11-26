@@ -39,19 +39,16 @@ class CountAggregation:
             return
         # count_aggregation — en _process_eof, loguear cuántas palabras emite:
         logging.info(f"[COUNT_AGG_{ID}] flushing {len(self.merged)} words for client {client_id}")
-        words = [
-            wc
-            for (c_id, _), wc in self.merged.items()
-            if c_id == client_id
-        ]
-        for offset in range(0, len(words), BATCH_SIZE):
+        words = sorted((wc for (c_id, _), wc in self.merged.items() if c_id == client_id), key=lambda wc: wc.word)
+        
+        for i, offset in enumerate(range(0, len(words), BATCH_SIZE)):
             batch = partial_results.BatchResult(
-                client_id, words[offset : offset + BATCH_SIZE]
+                client_id, words[offset : offset + BATCH_SIZE], f"count_agg_{ID}/{i}"
             )
             self.output_queue.send(batch.to_tlv())
         for key in [key for key in self.merged if key[0] == client_id]:
             del self.merged[key]
-        self.output_queue.send(partial_results.EofResult(client_id).to_tlv())
+        self.output_queue.send(partial_results.EofResult(client_id, emitter_id=ID).to_tlv())
         self.eof_by_client.pop(client_id, None)
 
     def process_message(self, body, ack, nack):
