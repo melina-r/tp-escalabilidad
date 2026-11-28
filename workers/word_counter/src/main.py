@@ -8,6 +8,7 @@ from common import middleware
 from common.protocol import partial_results
 from common.utils.eof_token import EofTokenBarrier
 from common.utils.logger import setup_logging
+from common.utils import heartbeat
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "words_queue")
@@ -90,8 +91,11 @@ def main():
     word_counter = WordCounter()
     signal.signal(signal.SIGTERM, word_counter.handle_sigterm)
     signal.signal(signal.SIGINT, word_counter.handle_sigterm)
-
-    word_counter.start()
+    heartbeat.start()
+    try:
+        word_counter.start()
+    finally:
+        heartbeat.stop()
 
     logging.info("[WORD_COUNTER] Proceso finalizado.")
     sys.exit(0)

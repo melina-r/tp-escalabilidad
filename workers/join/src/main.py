@@ -13,6 +13,7 @@ from common.protocol.partial_results import (
     from_bytes,
 )
 from common.utils.logger import setup_logging
+from common.utils import heartbeat
 
 running = True
 
@@ -141,6 +142,7 @@ def main():
     join = Join()
     signal.signal(signal.SIGTERM, join.handle_sigterm)
     signal.signal(signal.SIGINT, join.handle_sigterm)
+    heartbeat.start()   
     try:
         join.start()
     except KeyboardInterrupt:
@@ -149,6 +151,7 @@ def main():
         logging.error(f"Error starting year filter: {e}")
     finally:
         join.stop()
+        heartbeat.stop()
     return 0
 
 

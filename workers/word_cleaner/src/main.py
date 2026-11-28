@@ -9,6 +9,7 @@ from common import middleware
 from common.protocol import partial_results
 from common.utils.eof_token import EofTokenBarrier
 from common.utils.logger import setup_logging
+from common.utils import heartbeat
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "cleaner_input_queue")
@@ -112,8 +113,11 @@ def main():
     cleaner = WordCleaner()
     signal.signal(signal.SIGTERM, cleaner.handle_sigterm)
     signal.signal(signal.SIGINT, cleaner.handle_sigterm)
-
-    cleaner.start()
+    heartbeat.start()
+    try:
+        cleaner.start()
+    finally:
+        heartbeat.stop()
 
     logging.info("[WORD_CLEANER] Proceso finalizado.")
     sys.exit(0)

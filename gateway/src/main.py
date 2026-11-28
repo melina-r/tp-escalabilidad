@@ -11,6 +11,7 @@ from common.middleware import MessageMiddlewareQueueRabbitMQ
 from common.protocol import external_protocol as ext
 from common.protocol.partial_results import BatchResult
 from common.utils.logger import setup_logging
+from common.utils import heartbeat
 
 SERVER_HOST = os.environ.get("SERVER_HOST", "0.0.0.0")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
@@ -201,6 +202,7 @@ def main():
 
     setup_logging()
     manager = multiprocessing.Manager()
+    heartbeat.start()
     server_shutdown_event = manager.Event()
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
@@ -272,8 +274,9 @@ def main():
         except Exception as e:
             logging.exception(f"Error in gateway: {e}")
         finally:
+            heartbeat.stop()
             manager.shutdown()
-    return 0
+        return 0
 
 
 if __name__ == "__main__":

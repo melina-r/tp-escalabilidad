@@ -7,6 +7,7 @@ from common.protocol import partial_results
 from common.utils.eof_token import EofTokenBarrier
 from zlib import crc32
 from common.utils.logger import setup_logging
+from common.utils import heartbeat
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "article_words_queue")
@@ -82,12 +83,17 @@ class ArticleWordCounter:
 def main():
     setup_logging()
     logging.info("[ARTICLE_WC] Iniciado correctamente. Esperando conexiones/mensajes...")
+    heartbeat.start()
+    try:
+        article_word_counter = ArticleWordCounter()
+        signal.signal(signal.SIGTERM, article_word_counter.handle_sigterm)
+        signal.signal(signal.SIGINT, article_word_counter.handle_sigterm)
 
-    article_word_counter = ArticleWordCounter()
-    signal.signal(signal.SIGTERM, article_word_counter.handle_sigterm)
-    signal.signal(signal.SIGINT, article_word_counter.handle_sigterm)
+        article_word_counter.start()
+    finally:
+        heartbeat.stop()
 
-    article_word_counter.start()
+    
 
     logging.info("[ARTICLE_WC] Proceso finalizado.")
     sys.exit(0)
