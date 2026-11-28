@@ -369,6 +369,21 @@ services:
         condition: service_healthy
     networks:
       - wikipedia_network
+    
+  monitor:
+    build:
+      context: .
+      dockerfile: monitor/Dockerfile
+    environment:
+      - MONITORED_NODES=year_filter_0,year_filter_1,year_filter_2,year_filter_3,word_cleaner_0,word_cleaner_1,word_counter_0,word_counter_1,article_word_counter_0,article_word_counter_1,count_aggregation_0,count_aggregation_1,mean_aggregation_0,mean_aggregation_1,join
+      - HEARTBEAT_PORT=9500
+      - REPORT_PORT=9501
+      - PYTHONUNBUFFERED=1
+      - STARTUP_GRACE=15
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - wikipedia_network
 
 networks:
   wikipedia_network:

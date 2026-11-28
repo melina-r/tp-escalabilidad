@@ -13,6 +13,7 @@ MAX_MISSES = int(os.getenv("MAX_MISSES", "3"))
 MONITORED_NODES = [n for n in os.getenv("MONITORED_NODES", "").split(",") if n]
 RESTART_GRACE = int(os.getenv("RESTART_GRACE", "10"))
 REPORT_PORT = int(os.getenv("REPORT_PORT", "9501"))
+STARTUP_GRACE = int(os.getenv("STARTUP_GRACE", "15"))
 
 def ping(host):
     """True si 'host' responde PONG dentro de PING_TIMEOUT"""
@@ -45,7 +46,11 @@ def restart(service):
         return
     
     logging.info(f"[MONITOR] Reiniciando {service} ({name})")
-    subprocess.run(["docker", "start", name], check=False)
+    result = subprocess.run(["docker", "start", name], check=False, capture_output=True)
+    if result.returncode == 0:
+        logging.info(f"[MONITOR] {service} reiniciado correctamente")
+    else:
+        logging.error(f"[MONITOR] Error al reiniciar {service}: {result.stderr}")
 
 def watch_nodes():
     misses = {n: 0 for n in MONITORED_NODES}
@@ -55,6 +60,9 @@ def watch_nodes():
             if now < _grace_until.get(node, 0):
                 continue
             if ping(node):
+                if node in _dead:
+                    logging.info(f"[MONITOR] {node} responde nuevamente")
+                    _dead.discard(node)
                 if misses[node]:
                     logging.info(f"[MONITOR] {node} responde nuevamente")
                 misses[node] = 0
@@ -62,13 +70,13 @@ def watch_nodes():
                 misses[node] += 1
                 logging.warning(f"[MONITOR] {node} no responde (intento {misses[node]})")
                 if misses[node] == MAX_MISSES:
-                    logging.warning(f"[MONITOR] {node} no responde, reiniciando...")
                     declare_dead(node)
                     misses[node] = 0
         time.sleep(PING_INTERVAL)
 
 _lock = threading.Lock()
 _grace_until = {}
+_dead = set()
 
 def declare_dead(node):
     """Reinicia el nodo si no está dentro del grace period. Lo llaman el watch loop
@@ -78,6 +86,7 @@ def declare_dead(node):
             return
         logging.warning(f"[MONITOR] {node} no responde, reiniciando...")
         restart(node)
+        _dead.add(node)
         _grace_until[node] = time.time() + RESTART_GRACE
 
 def listen_reports():
@@ -101,6 +110,7 @@ def main():
                         format="%(asctime)s | %(levelname)-8s | %(message)s")
     logging.info(f"[MONITOR] Vigilando {len(MONITORED_NODES)} nodos: {MONITORED_NODES}")
     threading.Thread(target=listen_reports, daemon=True).start()
+    time.sleep(STARTUP_GRACE) # Esperar a que los nodos arranquen
     watch_nodes()                                    # bloquea para siempre
  
  
