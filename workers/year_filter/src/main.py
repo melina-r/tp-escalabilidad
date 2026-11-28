@@ -12,6 +12,7 @@ from common.protocol.partial_results import (
 )
 from common.utils.eof_token import EofTokenBarrier
 from common.utils.logger import setup_logging
+from common.utils import heartbeat
 
 MOM_HOST = os.environ.get("MOM_HOST", "localhost")
 INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "year_filter_input")
@@ -103,10 +104,13 @@ def main():
     year_filter = YearFilter()
     signal.signal(signal.SIGTERM, year_filter.handle_sigterm)
     signal.signal(signal.SIGINT, year_filter.handle_sigterm)
+    heartbeat.start()
     try:
         year_filter.start()
     except Exception:
         logging.exception("Year filter failed")
+    finally:
+        heartbeat.stop()
     logging.info("Year filter finished")
     return 0
 

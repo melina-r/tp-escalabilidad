@@ -5,6 +5,7 @@ import signal
 from common import middleware
 from common.protocol import partial_results
 from common.utils.logger import setup_logging
+from common.utils import heartbeat
 
 ID = int(os.getenv("ID", "0"))
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
@@ -92,7 +93,11 @@ def main():
     aggregation_filter = MeanAggregation()
     signal.signal(signal.SIGTERM, aggregation_filter.handle_sigterm)
     signal.signal(signal.SIGINT, aggregation_filter.handle_sigterm)
-    aggregation_filter.start()
+    heartbeat.start()
+    try:
+        aggregation_filter.start()
+    finally:
+        heartbeat.stop()
     return 0
 
 
