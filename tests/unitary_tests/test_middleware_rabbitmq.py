@@ -3,16 +3,27 @@ import threading
 import pytest
 
 from common.middleware import middleware_rabbitmq as mw
-from common.middleware.middleware import MessageMiddlewareDisconnectedError
+from common.middleware.middleware import (
+    MessageMiddlewareDisconnectedError,
+    MessageMiddlewareMessageError,
+)
 
 
 class FakeChannel:
     def __init__(self, connection):
         self.connection = connection
         self.consuming = False
+        self.declared_queues = []
+        self.bindings = []
+
+    def exchange_declare(self, **kwargs):
+        pass
 
     def queue_declare(self, **kwargs):
-        pass
+        self.declared_queues.append(kwargs)
+
+    def queue_bind(self, **kwargs):
+        self.bindings.append(kwargs)
 
     def basic_qos(self, **kwargs):
         pass
@@ -115,3 +126,50 @@ def test_lost_publisher_stops_consumer_with_disconnected_error(fake_pika):
 
     consumer.close()
     publisher.close()
+
+
+def test_exchange_consumer_declares_durable_named_queue_in_constructor(fake_pika):
+    exchange = mw.MessageMiddlewareExchangeRabbitMQ(
+        "host", "count_aggregation", ["count_aggregation_0"],
+        queue_name="count_aggregation_0",
+    )
+
+    # Sin llamar a start_consuming: la cola ya tiene que existir y estar bindeada.
+    assert exchange.channel.declared_queues == [
+        {"queue": "count_aggregation_0", "durable": True, "exclusive": False}
+    ]
+    assert exchange.channel.bindings == [
+        {
+            "exchange": "count_aggregation",
+            "queue": "count_aggregation_0",
+            "routing_key": "count_aggregation_0",
+        }
+    ]
+    assert exchange.queue_name == "count_aggregation_0"
+    exchange.close()
+
+
+def test_exchange_binds_queue_to_every_routing_key(fake_pika):
+    exchange = mw.MessageMiddlewareExchangeRabbitMQ(
+        "host", "ex", ["a", "b"], queue_name="q"
+    )
+
+    assert [b["routing_key"] for b in exchange.channel.bindings] == ["a", "b"]
+    assert all(b["queue"] == "q" for b in exchange.channel.bindings)
+    exchange.close()
+
+
+def test_exchange_without_queue_name_declares_no_queue(fake_pika):
+    exchange = mw.MessageMiddlewareExchangeRabbitMQ("host", "ex", ["a"])
+
+    assert exchange.channel.declared_queues == []
+    assert exchange.channel.bindings == []
+    exchange.close()
+
+
+def test_exchange_without_queue_name_cannot_consume(fake_pika):
+    exchange = mw.MessageMiddlewareExchangeRabbitMQ("host", "ex", ["a"])
+
+    with pytest.raises(MessageMiddlewareMessageError):
+        exchange.start_consuming(lambda body, ack, nack: None)
+    exchange.close()

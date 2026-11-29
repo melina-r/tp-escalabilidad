@@ -17,8 +17,11 @@ BATCH_SIZE = int(os.getenv("BATCH_SIZE", "100"))
 
 class MeanAggregation:
     def __init__(self, input_exchange=None, output_queue=None):
-        self.input_exchange = input_exchange or middleware.MessageMiddlewareExchangeRabbitMQ(
-            MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{ID}"]
+        self.input_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(
+            MOM_HOST,
+            AGGREGATION_PREFIX,
+            [f"{AGGREGATION_PREFIX}_{ID}"],
+            queue_name=f"{AGGREGATION_PREFIX}_{ID}",
         ) if input_exchange is None else input_exchange
         self.output_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE) if output_queue is None else output_queue
         self.state = {}
