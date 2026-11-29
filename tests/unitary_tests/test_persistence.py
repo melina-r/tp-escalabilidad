@@ -48,6 +48,12 @@ def test_atomic_write_failure_keeps_original(tmp_path, monkeypatch):
         atomic_write(str(path), b"nuevo")
     assert path.read_bytes() == b"original"
 
+def test_atomic_write_non_existent_directory(tmp_path):
+    path = tmp_path / "subdir" / "snapshot.bin"
+    atomic_write(str(path), b"contenido")
+    assert path.read_bytes() == b"contenido"
+
+
 
 # ---------------------------------------------------------------- WAL
 

@@ -19,11 +19,21 @@ def atomic_write(path: str, data: bytes) -> None:
         ...     pickle.loads(f.read())
         {'sum': 1234, 'n': 10}
     """
+    if len(data) == 0: return
+
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    
     tmp = path + ".tmp"
-    with open(tmp, "wb") as temp_file:
-        temp_file.write(data)
-        temp_file.flush()
-        os.fsync(temp_file.fileno())
+    temp_file = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+
+    bytes_written = os.write(temp_file, data[bytes_written:])
+    while bytes_written < len(data):
+        if bytes_written == 0:
+            raise RuntimeError("Error writing to temporary file")
+        bytes_written += os.write(temp_file, data[bytes_written:])
+
+    temp_file.flush()
+    os.fsync(temp_file.fileno())
 
     os.replace(tmp, path)
 
