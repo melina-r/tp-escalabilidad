@@ -21,10 +21,14 @@ IMPORTANTE: subir el prefetch o ackear antes de publicar rompe la garantía.
 """
 
 from common.protocol.partial_results import EofResult
+import os
+import pickle
+from common.persistence.atomic import atomic_write
 
+STATE_DIR = os.getenv("STATE_DIR")
 
 class EofTokenBarrier:
-    def __init__(self, replica_id, replica_amount, upstream_amount, input_queue):
+    def __init__(self, replica_id, replica_amount, upstream_amount, input_queue, state_dir=STATE_DIR):
         if replica_amount < 1:
             raise ValueError("replica_amount must be greater than zero")
         if upstream_amount < 1:
@@ -37,7 +41,29 @@ class EofTokenBarrier:
         self.replica_amount = replica_amount
         self.upstream_amount = upstream_amount
         self.input_queue = input_queue
-        self._upstream_eofs_by_client = {}
+        self.state_path = (
+            os.path.join(state_dir, f"eof_barrier_{replica_id}.bin")
+            if state_dir else None
+        )
+        self._upstream_eofs_by_client = self._load_state() or {}
+
+    def _load_state(self):
+        if not self.state_path or not os.path.exists(self.state_path):
+            return {}
+        try:
+            with open(self.state_path, "rb") as f:
+                return pickle.load(f)
+        except FileNotFoundError:
+            return {}
+
+    def _save_state(self):
+        if not self.state_path:
+            return
+        os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
+        if self._upstream_eofs_by_client:
+            atomic_write(self.state_path, pickle.dumps(self._upstream_eofs_by_client))
+        elif os.path.exists(self.state_path):
+            os.remove(self.state_path)
 
     def on_token(self, eof: EofResult, on_client_finished):
         """Procesa un EOF recibido de la cola de entrada.
@@ -51,9 +77,10 @@ class EofTokenBarrier:
             emitters = self._upstream_eofs_by_client.setdefault(eof.client, set())
             if eof.emitter_id not in emitters:
                 emitters.add(eof.emitter_id)
-                # atomic write
+                self._save_state()
             if len(emitters) >= self.upstream_amount:
                 self._upstream_eofs_by_client.pop(eof.client, None)
+                self._save_state()
                 on_client_finished(eof.client)
 
         if len(eof.seen) < self.replica_amount:
