@@ -12,10 +12,7 @@ class CorruptRecordError(ValueError):
     """Un registro del WAL está incompleto o no pasa el chequeo de CRC."""
 
 class WALWriteError(OSError):
-    """Error al escribir en el WAL. Se debe truncar el archivo."""
-
-class WALSyncError(OSError):
-    """No se sabe en qué estado quedó el WAL después de un error de fsync."""
+    """Error al escribir en el WAL."""
 
 
 def _encode(batch_id: str, payload: bytes) -> bytes:
@@ -69,9 +66,10 @@ class WAL:
             return os.fstat(self._file.fileno()).st_size
 
         try:
-            os.path.getsize(self.path)
+            return os.path.getsize(self.path)
         except FileNotFoundError:
             return 0
+
 
     def recover(self) -> int:
         """Valida el WAL desde el principio y trunca la cola corrupta.
@@ -135,8 +133,8 @@ class WAL:
     def append(self, batch_id: str, payload: bytes) -> None:
         """
         Agrega un registro. No es durable hasta llamar a sync().
-        
-        Si lanza una excepción, no ackear el mensaje y terminar el 
+
+        Si lanza una excepción, no ackear el mensaje y terminar el
         proceso: el WAL puede haber quedado con un registro a medias
         """
 
@@ -152,11 +150,16 @@ class WAL:
                     raise WALWriteError("Error writing to WAL")
                 bytes_total += bytes_written
         except OSError as e:
-            self._file.close()
-            self._file = None
+            if self._file is not None:
+                self._file.close()
+                self._file = None
 
             try:
                 self.recover()
+            except OSError as e2:
+                raise WALWriteError(f"Error recovering WAL after write error: {e2}") from e
+
+            raise WALWriteError(f"Error writing to WAL: {e}; file truncated") from e
 
     def sync(self) -> None:
         """Hace durables todos los append previos. Llamar antes de ackear."""

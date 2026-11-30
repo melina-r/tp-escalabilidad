@@ -328,6 +328,27 @@ def test_wal_replay_from_middle_of_record_does_not_destroy_data(tmp_path):
     assert _recover_and_replay(path) == RECORDS
 
 
+def test_wal_append_write_error_truncates_and_reports_it(tmp_path, monkeypatch):
+    """Un write fallido deja el WAL en el último registro válido y lo informa."""
+    path = tmp_path / "wal.log"
+    _write_wal(path, RECORDS[:1])
+
+    class FailingFile:
+        def write(self, data):
+            with open(path, "ab") as f:  # registro a medias antes de fallar
+                f.write(data[:3])
+            raise OSError("disco lleno")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(WAL, "_open", lambda self: setattr(self, "_file", FailingFile()))
+    with pytest.raises(OSError, match="file truncated") as exc:
+        WAL(str(path)).append(*RECORDS[1])
+    assert isinstance(exc.value.__cause__, OSError)
+    assert path.stat().st_size == _end_of(RECORDS[:1])
+
+
 # ----------------------------------------------------------------- reset
 
 
@@ -361,3 +382,124 @@ def test_wal_reset_without_previous_append(tmp_path):
     wal.reset()
     wal.close()
     assert _recover_and_replay(path) == []
+
+
+# ------------------------------------------------------------ StateStore
+#
+# Estado de prueba: lista de payloads aplicados, en orden. Así se ve tanto
+# qué se aplicó como si algo se aplicó dos veces.
+
+from common.persistence import StateStore
+from common.persistence.state_store import SNAPSHOT_FILE, WAL_FILE
+
+
+def _apply(state, payload):
+    return state + [payload]
+
+
+def _recover(dir_path):
+    store = StateStore(str(dir_path))
+    state = store.recover([], _apply)
+    return store, state
+
+
+def test_store_empty_directory(tmp_path):
+    _, state = _recover(tmp_path / "client_1")
+    assert state == []
+
+
+def test_store_wal_without_snapshot(tmp_path):
+    store, _ = _recover(tmp_path)
+    store.log("b1", b"uno")
+    store.log("b2", b"dos")
+    store.close()
+
+    store, state = _recover(tmp_path)
+    assert state == [b"uno", b"dos"]
+    assert store.is_processed("b1") and store.is_processed("b2")
+    assert not (tmp_path / SNAPSHOT_FILE).exists()
+
+
+def test_store_snapshot_without_wal(tmp_path):
+    store, _ = _recover(tmp_path)
+    store.log("b1", b"uno")
+    store.checkpoint([b"uno"])
+    store.close()
+    (tmp_path / WAL_FILE).unlink()
+
+    store, state = _recover(tmp_path)
+    assert state == [b"uno"]
+    assert store.is_processed("b1")
+
+
+def test_store_snapshot_plus_later_wal(tmp_path):
+    store, _ = _recover(tmp_path)
+    store.log("b1", b"uno")
+    store.checkpoint([b"uno"])
+    store.log("b2", b"dos")
+    store.close()
+
+    _, state = _recover(tmp_path)
+    assert state == [b"uno", b"dos"]
+
+
+def test_store_crash_between_snapshot_and_reset(tmp_path, monkeypatch):
+    """Registros en el WAL y en el snapshot a la vez no se aplican dos veces."""
+    store, state = _recover(tmp_path)
+    for batch_id, payload in [("b1", b"uno"), ("b2", b"dos")]:
+        store.log(batch_id, payload)
+        state = _apply(state, payload)
+
+    def crash():
+        raise OSError("caida")
+
+    monkeypatch.setattr(store._wal, "reset", crash)
+    with pytest.raises(OSError):
+        store.checkpoint(state)
+    store.close()
+    assert (tmp_path / WAL_FILE).stat().st_size > 0
+
+    _, state = _recover(tmp_path)
+    assert state == [b"uno", b"dos"]
+
+
+def test_store_duplicate_ids_in_wal_applied_once(tmp_path):
+    wal = WAL(str(tmp_path / WAL_FILE))
+    wal.append("b1", b"uno")
+    wal.append("b1", b"uno")
+    wal.append("b2", b"dos")
+    wal.sync()
+    wal.close()
+
+    _, state = _recover(tmp_path)
+    assert state == [b"uno", b"dos"]
+
+
+def test_store_wal_cut_mid_record(tmp_path):
+    store, _ = _recover(tmp_path)
+    store.log("b1", b"uno")
+    store.log("b2", b"dos")
+    store.close()
+    wal_path = tmp_path / WAL_FILE
+    with open(wal_path, "r+b") as f:
+        f.truncate(wal_path.stat().st_size - 2)
+
+    store, state = _recover(tmp_path)
+    assert state == [b"uno"]
+    assert not store.is_processed("b2")
+
+
+def test_store_leftover_snapshot_tmp(tmp_path):
+    store, _ = _recover(tmp_path)
+    store.log("b1", b"uno")
+    store.checkpoint([b"uno"])
+    store.close()
+    (tmp_path / (SNAPSHOT_FILE + ".tmp")).write_bytes(b"snapshot a medio escribir")
+
+    store, state = _recover(tmp_path)
+    assert state == [b"uno"]
+    store.log("b2", b"dos")
+    store.checkpoint(state + [b"dos"])
+    store.close()
+    assert not (tmp_path / (SNAPSHOT_FILE + ".tmp")).exists()
+    assert _recover(tmp_path)[1] == [b"uno", b"dos"]
