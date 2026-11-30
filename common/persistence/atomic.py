@@ -1,5 +1,5 @@
 import os
-
+from .utils import fsync_dir
 
 def atomic_write(path: str, data: bytes) -> None:
     """Reemplaza el contenido de `path` por `data` de forma atómica y durable.
@@ -19,27 +19,22 @@ def atomic_write(path: str, data: bytes) -> None:
         ...     pickle.loads(f.read())
         {'sum': 1234, 'n': 10}
     """
-    if len(data) == 0: return
+    dir_path = os.path.dirname(path) or "."
+    os.makedirs(dir_path, exist_ok=True)
 
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    
     tmp = path + ".tmp"
     temp_file = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        bytes_total = 0
+        bytes_written = 0
+        while bytes_total < len(data):
+            bytes_written = os.write(temp_file, data[bytes_total:])
+            if bytes_written == 0:
+                raise OSError("Error writing to temporary file")
+            bytes_total += bytes_written
 
-    bytes_written = os.write(temp_file, data[bytes_written:])
-    while bytes_written < len(data):
-        if bytes_written == 0:
-            raise RuntimeError("Error writing to temporary file")
-        bytes_written += os.write(temp_file, data[bytes_written:])
-
-    temp_file.flush()
-    os.fsync(temp_file.fileno())
-
+        os.fsync(temp_file)
+    finally:
+        os.close(temp_file)
     os.replace(tmp, path)
-
-    if os.name != "nt":
-        dir_fd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
+    fsync_dir(dir_path)

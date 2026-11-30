@@ -1,10 +1,21 @@
 import logging
 import os
 import struct
+from typing import BinaryIO, Iterator, Optional
 import zlib
 
 HEADER = struct.Struct("!II") # [ len, crc]
 ID_LEN = struct.Struct("!I") # [ batch_id ]
+
+
+class CorruptRecordError(ValueError):
+    """Un registro del WAL está incompleto o no pasa el chequeo de CRC."""
+
+class WALWriteError(OSError):
+    """Error al escribir en el WAL. Se debe truncar el archivo."""
+
+class WALSyncError(OSError):
+    """No se sabe en qué estado quedó el WAL después de un error de fsync."""
 
 
 def _encode(batch_id: str, payload: bytes) -> bytes:
@@ -20,76 +31,137 @@ def _decode_body(body: bytes) -> tuple[str, bytes]:
     payload = body[ID_LEN.size + id_len:]
     return batch_id, payload
 
+
+def _read_record(file: BinaryIO, file_size: int) -> Optional[bytes]:
+    """Lee el registro que empieza en la posición actual de `file`.
+
+    Devuelve el body validado, o None si `file` está justo al final (no quedan
+    registros). Lanza CorruptRecordError si el registro está incompleto o
+    corrupto. Es la única validación del formato: la usan recover(), para saber
+    dónde truncar, y replay(), para no devolver nunca basura.
+    """
+    offset = file.tell()
+    header_bytes = file.read(HEADER.size)
+    if not header_bytes:
+        return None
+    if len(header_bytes) < HEADER.size:
+        raise CorruptRecordError(f"incomplete header at offset {offset}")
+
+    length, crc = HEADER.unpack(header_bytes)
+    if length < ID_LEN.size or length > file_size:
+        raise CorruptRecordError(f"invalid length {length} at offset {offset}")
+
+    body = file.read(length)
+    if len(body) < length:
+        raise CorruptRecordError(f"incomplete body at offset {offset + HEADER.size}")
+    if zlib.crc32(body) != crc:
+        raise CorruptRecordError(f"CRC mismatch at offset {offset}")
+    return body
+
 class WAL:
     def __init__(self, path: str) -> None:
         self.path = path
         self._file = None
 
-    def replay(self, start=0) -> list[tuple[str, bytes]]:
-        """Reproduce los registros del WAL desde el offset `start`. Devuelve una lista de tuplas (batch_id, payload)."""
+    def size(self) -> int:
+        """ Devuelve la cantidad de bytes escritos en el WAL."""
+        if self._file is not None:
+            return os.fstat(self._file.fileno()).st_size
+
+        try:
+            os.path.getsize(self.path)
+        except FileNotFoundError:
+            return 0
+
+    def recover(self) -> int:
+        """Valida el WAL desde el principio y trunca la cola corrupta.
+
+        Llamar una vez al arrancar, antes de replay() y append(). La basura al
+        final sólo puede ser un registro escrito a medias por una caída, así que
+        es seguro descartarla. Devuelve el offset donde termina el último
+        registro válido (0 si el archivo no existe).
+        """
         try:
             file = open(self.path, "r+b")
         except FileNotFoundError:
-            return []
+            return 0
 
-        file.seek(start)
-        offset = start
-        batches = []
+        with file:
+            file_size = os.fstat(file.fileno()).st_size
+            offset = 0
+            try:
+                while _read_record(file, file_size) is not None:
+                    offset = file.tell()
+            except CorruptRecordError as e:
+                logging.warning(f"Corrupted WAL {self.path}: {e}; truncating")
 
-        header_bytes = file.read(HEADER.size)
-        while header_bytes:
-            if len(header_bytes) < HEADER.size:
-                logging.warning(f"Corrupted WAL: incomplete header at offset {offset}")
-                break
+            if offset < file_size:
+                file.truncate(offset)
+                file.flush()
+                os.fsync(file.fileno())
+        return offset
 
-            length, crc = HEADER.unpack(header_bytes)
+    def replay(self, start: int = 0) -> Iterator[tuple[str, bytes]]:
+        """Genera los registros (batch_id, payload) desde el offset `start`.
 
-            if length <= 0 or length > os.path.getsize(self.path):
-                logging.warning(f"Corrupted WAL: invalid length {length} at offset {offset}")
-                break
+        No carga el archivo en memoria ni lo modifica nunca. Asume que recover()
+        ya limpió la cola: si igual encuentra un registro roto (por ejemplo, un
+        `start` que cae a mitad de un registro) lanza CorruptRecordError en vez
+        de devolver basura.
+        """
+        try:
+            file = open(self.path, "rb")
+        except FileNotFoundError:
+            return
 
-            body = file.read(length)
-            if len(body) < length:
-                logging.warning(f"Corrupted WAL: incomplete body at offset {offset + HEADER.size}")
-                break
-
-            if zlib.crc32(body) != crc:
-                logging.warning(f"Corrupted WAL: CRC mismatch at offset {offset}")
-                break
-
-            batch_id, payload = _decode_body(body)
-
-            batches.append((batch_id, payload))
-
-            offset += HEADER.size + length
-            header_bytes = file.read(HEADER.size)
-
-        if offset < os.path.getsize(self.path):
-            file.truncate(offset)
-            file.flush()
-            os.fsync(file.fileno())
-
-        file.close()
-        return batches
+        with file:
+            file_size = os.fstat(file.fileno()).st_size
+            file.seek(start)
+            body = _read_record(file, file_size)
+            while body is not None:
+                yield _decode_body(body)
+                body = _read_record(file, file_size)
 
     def _open(self) -> None:
         if self._file is None:
             try:
-                self._file = open(self.path, "ab")
+                # Abrimos sin buffer para que si hay un error se pueda
+                # truncar el archivo y no quede basura en el buffer.
+                self._file = open(self.path, "ab", buffering=0)
             except FileNotFoundError:
                 os.makedirs(os.path.dirname(self.path), exist_ok=True)
-                self._file = open(self.path, "ab")
+                self._file = open(self.path, "ab", buffering=0)
 
     def append(self, batch_id: str, payload: bytes) -> None:
-        """Agrega un registro. No es durable hasta llamar a sync()."""
-        self._open()
-        self._file.write(_encode(batch_id, payload))
+        """
+        Agrega un registro. No es durable hasta llamar a sync().
+        
+        Si lanza una excepción, no ackear el mensaje y terminar el 
+        proceso: el WAL puede haber quedado con un registro a medias
+        """
+
+        data = _encode(batch_id, payload)
+        bytes_total = 0
+        bytes_written = 0
+
+        try:
+            self._open()
+            while bytes_total < len(data):
+                bytes_written = self._file.write(data[bytes_total:])
+                if bytes_written == 0:
+                    raise WALWriteError("Error writing to WAL")
+                bytes_total += bytes_written
+        except OSError as e:
+            self._file.close()
+            self._file = None
+
+            try:
+                self.recover()
 
     def sync(self) -> None:
         """Hace durables todos los append previos. Llamar antes de ackear."""
         if self._file is None:
             return
-        self._file.flush()
         os.fsync(self._file.fileno())
 
     def reset(self) -> None:
