@@ -286,12 +286,13 @@ services:
     environment:
       - MOM_HOST=rabbitmq
       - ID=0
-      - OUTPUT_QUEUE=join_input
+      - OUTPUT_EXCHANGE=join
       - UPSTREAM_AMOUNT=2
       - AGGREGATION_PREFIX=count_aggregation
       - COUNT_AGGREGATION_BATCH_SIZE=${COUNT_AGGREGATION_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
+      - JOIN_AMOUNT=2
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -305,12 +306,13 @@ services:
     environment:
       - MOM_HOST=rabbitmq
       - ID=1
-      - OUTPUT_QUEUE=join_input
+      - OUTPUT_EXCHANGE=join
       - UPSTREAM_AMOUNT=2
       - AGGREGATION_PREFIX=count_aggregation
       - COUNT_AGGREGATION_BATCH_SIZE=${COUNT_AGGREGATION_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
+      - JOIN_AMOUNT=2
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -353,17 +355,36 @@ services:
     networks:
       - wikipedia_network
 
-  join:
+  join_0:
     build:
       context: .
       dockerfile: workers/join/Dockerfile
     environment:
       - MOM_HOST=rabbitmq
-      - INPUT_QUEUE=join_input
+      - INPUT_EXCHANGE=join
       - OUTPUT_QUEUE=results_queue
       - PYTHONUNBUFFERED=1
       - UPSTREAM_AMOUNT=2
-      - HEARTBEAT_PORT=9500     
+      - HEARTBEAT_PORT=9500
+      - ID=0     
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - wikipedia_network
+  
+  join_1:
+    build:
+      context: .
+      dockerfile: workers/join/Dockerfile
+    environment:
+      - MOM_HOST=rabbitmq
+      - INPUT_EXCHANGE=join
+      - OUTPUT_QUEUE=results_queue
+      - PYTHONUNBUFFERED=1
+      - UPSTREAM_AMOUNT=2
+      - HEARTBEAT_PORT=9500
+      - ID=1     
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -375,7 +396,7 @@ services:
       context: .
       dockerfile: monitor/Dockerfile
     environment:
-      - MONITORED_NODES=gateway,year_filter_0,year_filter_1,year_filter_2,year_filter_3,word_cleaner_0,word_cleaner_1,word_cleaner_2,word_cleaner_3,word_counter_0,word_counter_1,article_word_counter_0,article_word_counter_1,count_aggregation_0,count_aggregation_1,mean_aggregation_0,mean_aggregation_1,join
+      - MONITORED_NODES=gateway,year_filter_0,year_filter_1,year_filter_2,year_filter_3,word_cleaner_0,word_cleaner_1,word_cleaner_2,word_cleaner_3,word_counter_0,word_counter_1,article_word_counter_0,article_word_counter_1,count_aggregation_0,count_aggregation_1,mean_aggregation_0,mean_aggregation_1,join_0,join_1
       - HEARTBEAT_PORT=9500
       - REPORT_PORT=9501
       - PYTHONUNBUFFERED=1

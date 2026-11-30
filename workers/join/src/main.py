@@ -4,6 +4,8 @@ import signal
 import sys
 
 from common.middleware.middleware_rabbitmq import MessageMiddlewareQueueRabbitMQ
+from common.middleware.middleware_rabbitmq import MessageMiddlewareExchangeRabbitMQ
+
 from common.protocol.partial_results import (
     BatchResult,
     EofResult,
@@ -22,12 +24,12 @@ INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "join_input")  # word_counter_output
 OUTPUT_QUEUE = os.environ.get("OUTPUT_QUEUE", "join_output")  # gateway input
 UPSTREAM_AMOUNT = int(os.environ.get("UPSTREAM_AMOUNT", "1"))
 ID = int(os.environ.get("ID", "0"))
-
+INPUT_EXCHANGE = os.environ.get("INPUT_EXCHANGE", "join_input")
 
 class Join:
     def __init__(self, input_queue=None, output_queue=None):
         if input_queue is None and output_queue is None:
-            input_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+            input_queue = MessageMiddlewareExchangeRabbitMQ(MOM_HOST, INPUT_EXCHANGE, [f"join_{ID}"])
             output_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
         self.input_queue = input_queue
         self.output_queue = output_queue
@@ -35,6 +37,7 @@ class Join:
         self.eof_by_client = {}  # Diccionario para rastrear EOF por cliente
         self.words_by_client = {}  # Diccionario para almacenar palabras por cliente
         self.flushed_clients = set()  # Conjunto para rastrear clientes ya enviados
+        
 
     def process_data_message(self, body, ack, nack):
         try:
