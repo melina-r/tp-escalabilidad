@@ -278,3 +278,55 @@ def test_client_recovers_existing_state(tmp_path):
     assert (state.sum, state.n) == (100, 1)
     assert store.is_processed("b/0")
     store.close()
+
+
+# ------------------------------------------------- recovery al arrancar
+
+
+@pytest.fixture(autouse=True)
+def _two_upstreams(monkeypatch):
+    """Con el default (0) todo cliente recuperado estaría "completo"."""
+    monkeypatch.setattr("workers.mean_aggregation.src.main.UPSTREAM_AMOUNT", 2)
+
+
+def _log_one_batch(state_dir, client_id="client_1"):
+    worker = _new_worker(state_dir)
+    store, _ = worker._client(client_id)
+    store.log("b/0", _batch("b/0", ArticleWordCount("client_1", "a1", 100, 2019)))
+    store.close()
+
+
+def test_startup_without_state_dir(tmp_path):
+    worker = _new_worker(tmp_path / "no_existe")
+    assert worker.clients == {}
+    assert worker.finished == set()
+
+
+def test_startup_recovers_unfinished_client(tmp_path):
+    _log_one_batch(tmp_path)
+
+    worker = _new_worker(tmp_path)
+    assert "client_1" in worker.clients
+    store, state = worker.clients["client_1"]
+    assert (state.sum, state.n) == (100, 1)
+    store.close()
+
+
+def test_startup_marks_finished_and_cleans_up(tmp_path):
+    _log_one_batch(tmp_path)
+    client_dir = tmp_path / "client_1"
+    (client_dir / "snapshot.bin").write_bytes(b"viejo")
+    (client_dir / "snapshot.bin.tmp").write_bytes(b"basura")
+    (client_dir / "finished.bin").write_bytes(b"")
+
+    worker = _new_worker(tmp_path)
+    assert worker.finished == {"client_1"}
+    assert "client_1" not in worker.clients
+    assert sorted(p.name for p in client_dir.iterdir()) == ["finished.bin"]
+
+
+def test_startup_ignores_loose_files(tmp_path):
+    (tmp_path / "suelto.txt").write_bytes(b"x")
+    worker = _new_worker(tmp_path)
+    assert worker.clients == {}
+    assert worker.finished == set()

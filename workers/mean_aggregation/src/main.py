@@ -5,6 +5,7 @@ import struct
 
 from common import middleware
 from common.persistence import StateStore
+from common.persistence.utils import fsync_dir
 from common.persistence.wal import CorruptRecordError
 from common.protocol import partial_results
 from common.utils.logger import setup_logging
@@ -17,6 +18,7 @@ UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "0"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "100"))
 STATE_DIR = os.getenv("STATE_DIR", "/state")
+FINISHED_FILE = "finished.bin"
 
 MEAN_STATE_HEADER = struct.Struct("!QQI")  # [ sum, n, cantidad de emisores ]
 EMITTER = struct.Struct("!I")  # [ emitter_id ]
@@ -86,6 +88,44 @@ class MeanAggregation:
         self.eof_by_client = {}
         self.state_dir = state_dir or STATE_DIR
         self.clients = {}  # client_id -> (StateStore, MeanState)
+        self.finished = set()
+        self._recover_clients()
+
+    def _recover_clients(self):
+        """Recorre state_dir antes de consumir.
+
+        - Con finished.bin: el cliente ya emitió. Se recuerda como terminado
+          (sus mensajes redelivered se descartan) y se borra el resto de su
+          estado, por si se cayó entre el ack del último EOF y la limpieza.
+        - Sin finished.bin: se recupera. Si ya tiene todos los EOF, se cayó
+          entre loguear el último EOF y escribir finished.bin; ese EOF va a
+          volver como duplicado y descartarse, así que hay que terminarlo acá.
+        """
+        if not os.path.isdir(self.state_dir):
+            return
+        for client_id in os.listdir(self.state_dir):
+            client_dir = os.path.join(self.state_dir, client_id)
+            if not os.path.isdir(client_dir):
+                continue
+            if os.path.exists(os.path.join(client_dir, FINISHED_FILE)):
+                self.finished.add(client_id)
+                self._cleanup_client(client_dir)
+                continue
+            _, state = self._client(client_id)
+            if state.is_complete(UPSTREAM_AMOUNT):
+                self._finish_client(client_id)
+
+    @staticmethod
+    def _cleanup_client(client_dir):
+        """Borra todo el estado del cliente salvo finished.bin."""
+        for name in os.listdir(client_dir):
+            if name != FINISHED_FILE:
+                os.remove(os.path.join(client_dir, name))
+        fsync_dir(client_dir)
+
+    def _finish_client(self, client_id):
+        """TODO: Emisión final y cierre del cliente. """
+        raise NotImplementedError
 
     def _client(self, client_id):
         """Store y estado del cliente; la primera vez los recupera de disco
