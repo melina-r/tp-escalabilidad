@@ -4,7 +4,7 @@ import signal
 import struct
 
 from common import middleware
-from common.persistence import StateStore
+from common.persistence import StateStore, atomic_write
 from common.persistence.utils import fsync_dir
 from common.persistence.wal import CorruptRecordError
 from common.protocol import partial_results
@@ -19,13 +19,15 @@ AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "100"))
 STATE_DIR = os.getenv("STATE_DIR", "/state")
 FINISHED_FILE = "finished.bin"
+CHECKPOINT_INTERVAL = int(os.getenv("CHECKPOINT_INTERVAL", "100"))
+EOF_RECORD_PREFIX = "eof/"
 
 MEAN_STATE_HEADER = struct.Struct("!QQI")  # [ sum, n, cantidad de emisores ]
 EMITTER = struct.Struct("!I")  # [ emitter_id ]
 
 
 def eof_record_id(emitter_id: int) -> str:
-    return f"eof/{emitter_id}"
+    return f"{EOF_RECORD_PREFIX}{emitter_id}"
 
 
 class MeanState:
@@ -84,8 +86,7 @@ class MeanAggregation:
             queue_name=f"{AGGREGATION_PREFIX}_{ID}",
         ) if input_exchange is None else input_exchange
         self.output_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE) if output_queue is None else output_queue
-        self.state = {}
-        self.eof_by_client = {}
+        self.pending = {}  # client_id -> mensajes desde el último checkpoint
         self.state_dir = state_dir or STATE_DIR
         self.clients = {}  # client_id -> (StateStore, MeanState)
         self.finished = set()
@@ -124,8 +125,47 @@ class MeanAggregation:
         fsync_dir(client_dir)
 
     def _finish_client(self, client_id):
-        """TODO: Emisión final y cierre del cliente. """
-        raise NotImplementedError
+        """Emite el resultado del cliente y lo cierra: emitir -> finished.bin ->
+        borrar el resto. El ack del último EOF lo hace process_message después."""
+        if client_id in self.finished or client_id not in self.clients:
+            return
+
+        store, state = self.clients[client_id]
+        if state.n > 0:
+            self._emit_long_articles(client_id, store, state.sum / state.n)
+        else:
+            logging.warning(f"[MEAN_AGG] Client {client_id} without articles before 2020 - undefined mean")
+        self.output_queue.send(partial_results.EofResult(client_id, emitter_id=ID).to_tlv())
+
+        client_dir = os.path.join(self.state_dir, client_id)
+        atomic_write(os.path.join(client_dir, FINISHED_FILE), b"")
+        self.finished.add(client_id)
+        store.close()
+        self._cleanup_client(client_dir)
+        del self.clients[client_id]
+        self.pending.pop(client_id, None)
+
+    def _emit_long_articles(self, client_id, store, mean):
+        """Recorre el log en streaming y emite en batches los artículos de 2021
+        en adelante que superan la media. En memoria hay a lo sumo un batch."""
+        batch, index = [], 0
+        for record_id, payload in store.iter_log():
+            if record_id.startswith(EOF_RECORD_PREFIX):
+                continue
+            results = partial_results.BatchResult.from_bytes(payload).results
+            for item in results:
+                if item.year >= 2021 and item.word_count > mean:
+                    batch.append(partial_results.LongArticle(client_id, item.url, item.word_count))
+                    if len(batch) == BATCH_SIZE:
+                        self._send_batch(client_id, batch, index)
+                        batch, index = [], index + 1
+        if batch:
+            self._send_batch(client_id, batch, index)
+
+    def _send_batch(self, client_id, items, index):
+        self.output_queue.send(
+            partial_results.BatchResult(client_id, items, f"mean_agg_{ID}/{index}").to_tlv()
+        )
 
     def _client(self, client_id):
         """Store y estado del cliente; la primera vez los recupera de disco
@@ -135,56 +175,65 @@ class MeanAggregation:
             self.clients[client_id] = (store, store.recover(MeanState()))
         return self.clients[client_id]
 
-    def _process_data(self, rec):
-        logging.info(f"[MEAN_AGG] Procesando datos del cliente {rec.client}: {rec.word_count}")
-        state = self.state.setdefault(rec.client, {"sum": 0, "n": 0, "buffer": []})
-        if rec.year <= 2020:
-            state["sum"] += rec.word_count
-            state["n"] += 1
-        else:
-            state["buffer"].append((rec.url, rec.word_count))
-
-    def _process_eof(self, client_id):
-        logging.info("[MEAN_AGG] Received EOF")
-        self.eof_by_client[client_id] = self.eof_by_client.get(client_id, 0) + 1
-        if self.eof_by_client[client_id] < UPSTREAM_AMOUNT:
-            return
-        state = self.state.pop(client_id, {"sum": 0, "n": 0, "buffer": []})
-        if state["n"] > 0:
-            mean = state["sum"] / state["n"]
-
-            for i, (url, count) in enumerate(state["buffer"]):
-                if count > mean:
-                    self.output_queue.send(partial_results.BatchResult(client_id, [partial_results.LongArticle(client_id, url, count)], f"mean_agg_{ID}/{i}").to_tlv())
-        else:
-            logging.warning(f"[MEAN_AGG] Client {client_id} without articles before 2020 - undefined mean")
-
-        self.output_queue.send(partial_results.EofResult(client_id, emitter_id=ID).to_tlv())
-        self.eof_by_client.pop(client_id, None)
+    @staticmethod
+    def _record_id(result):
+        """ID con el que se deduplica el mensaje en el log, o None si no se
+        puede deduplicar (y entonces no se puede procesar de forma segura)."""
+        if isinstance(result, partial_results.BatchResult):
+            if result.batch_id is None or not all(
+                isinstance(item, partial_results.ArticleWordCount) for item in result.results
+            ):
+                return None
+            return result.batch_id
+        if result.emitter_id < 0:
+            return None
+        return eof_record_id(result.emitter_id)
 
     def process_message(self, body, ack, nack):
+        """Descartar (terminado / duplicado) -> aplicar -> persistir -> ack.
+
+        Los mensajes inválidos se ackean y descartan: con nack volverían a la
+        cola para siempre. Un error de disco en log() no se atrapa: el proceso
+        muere sin ackear y el recovery reconstruye el estado desde disco.
+        """
         try:
             result = partial_results.from_bytes(body)
-        except ValueError:
-            nack()
+        except (ValueError, KeyError) as e:
+            logging.error(f"[MEAN_AGG] Mensaje inválido, se descarta: {e}")
+            ack()
             return
 
-        if isinstance(result, partial_results.BatchResult):
-            if not all(
-                isinstance(item, partial_results.ArticleWordCount)
-                for item in result.results
-            ):
-                logging.error("Batch contains a non-ArticleWordCount result")
-                nack()
-                return
-            for item in result.results:
-                self._process_data(item)
-        elif isinstance(result, partial_results.EofResult):
-            self._process_eof(result.client)
-        else:
-            logging.error(f"Unknown result type: {type(result)}")
-            nack()
+        # shortcut: ClientAborted se descarta sin limpiar el estado del cliente; TODO
+        if not isinstance(result, (partial_results.BatchResult, partial_results.EofResult)):
+            logging.error(f"[MEAN_AGG] Tipo inesperado {type(result).__name__}, se descarta")
+            ack()
             return
+
+        if result.client in self.finished:
+            ack()
+            return
+
+        record_id = self._record_id(result)
+        if record_id is None:
+            logging.error(f"[MEAN_AGG] Mensaje sin ID deduplicable del cliente {result.client}, se descarta")
+            ack()
+            return
+
+        store, state = self._client(result.client)
+        if store.is_processed(record_id):
+            ack()
+            return
+
+        state.apply(body)
+        store.log(record_id, body)
+
+        self.pending[result.client] = self.pending.get(result.client, 0) + 1
+        if self.pending[result.client] >= CHECKPOINT_INTERVAL:
+            store.checkpoint(state)
+            self.pending[result.client] = 0
+
+        if isinstance(result, partial_results.EofResult) and state.is_complete(UPSTREAM_AMOUNT):
+            self._finish_client(result.client)
 
         ack()
 
