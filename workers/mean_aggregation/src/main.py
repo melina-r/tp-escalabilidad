@@ -4,6 +4,7 @@ import signal
 import struct
 
 from common import middleware
+from common.persistence import StateStore
 from common.persistence.wal import CorruptRecordError
 from common.protocol import partial_results
 from common.utils.logger import setup_logging
@@ -15,6 +16,7 @@ OUTPUT_QUEUE = os.getenv("OUTPUT_QUEUE", "mean_aggregation_queue")
 UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "0"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "100"))
+STATE_DIR = os.getenv("STATE_DIR", "/state")
 
 MEAN_STATE_HEADER = struct.Struct("!QQI")  # [ sum, n, cantidad de emisores ]
 EMITTER = struct.Struct("!I")  # [ emitter_id ]
@@ -72,7 +74,7 @@ class MeanState:
 
 
 class MeanAggregation:
-    def __init__(self, input_exchange=None, output_queue=None):
+    def __init__(self, input_exchange=None, output_queue=None, state_dir=None):
         self.input_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(
             MOM_HOST,
             AGGREGATION_PREFIX,
@@ -82,6 +84,16 @@ class MeanAggregation:
         self.output_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE) if output_queue is None else output_queue
         self.state = {}
         self.eof_by_client = {}
+        self.state_dir = state_dir or STATE_DIR
+        self.clients = {}  # client_id -> (StateStore, MeanState)
+
+    def _client(self, client_id):
+        """Store y estado del cliente; la primera vez los recupera de disco
+        (o arranca vacío si no hay nada)."""
+        if client_id not in self.clients:
+            store = StateStore(os.path.join(self.state_dir, client_id), keep_log=True)
+            self.clients[client_id] = (store, store.recover(MeanState()))
+        return self.clients[client_id]
 
     def _process_data(self, rec):
         logging.info(f"[MEAN_AGG] Procesando datos del cliente {rec.client}: {rec.word_count}")
