@@ -474,7 +474,7 @@ def test_crash_before_finished_marker_reemits_identically(tmp_path, monkeypatch)
     worker = _new_worker(tmp_path)
     for body in MESSAGES[:-1]:
         _process(worker, body)
-    monkeypatch.setattr(f"{MAIN}.atomic_write", fail)
+    monkeypatch.setattr("common.persistence.stateful_node.atomic_write", fail)
     handler = FakeAckHandler()
     with pytest.raises(OSError):
         worker.process_message(MESSAGES[-1], handler.ack, handler.nack)

@@ -29,7 +29,9 @@ INPUT_EXCHANGE = os.environ.get("INPUT_EXCHANGE", "join_input")
 class Join:
     def __init__(self, input_queue=None, output_queue=None):
         if input_queue is None and output_queue is None:
-            input_queue = MessageMiddlewareExchangeRabbitMQ(MOM_HOST, INPUT_EXCHANGE, [f"join_{ID}"])
+            input_queue = MessageMiddlewareExchangeRabbitMQ(
+                MOM_HOST, INPUT_EXCHANGE, [f"join_{ID}"], queue_name=f"join_{ID}"
+            )
             output_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
         self.input_queue = input_queue
         self.output_queue = output_queue

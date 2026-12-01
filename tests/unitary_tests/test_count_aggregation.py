@@ -70,7 +70,7 @@ def test_count_aggregation_accumulates_counts(count_aggregation_setup, monkeypat
     )
 
     # Check that emitted data is batched and the EOF remains a standalone message.
-    output = worker.output_queue.sent_objects
+    output = worker.output_exchange.sent_objects
     batches = [message for message in output if isinstance(message, BatchResult)]
     assert len(batches) == 2
     assert all(len(batch.results) == 1 for batch in batches)

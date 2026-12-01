@@ -8,6 +8,7 @@ class FakeQueue:
 
     def __init__(self):
         self.sent_bytes: list[bytes] = []
+        self.routing_keys: list[str | None] = []  # uno por send, alineado con sent_bytes
         self._callbacks = []
 
     def add_callback_threadsafe(self, callback):
@@ -19,8 +20,9 @@ class FakeQueue:
         while self._callbacks:
             self._callbacks.pop(0)()
 
-    def send(self, message: bytes) -> None:
+    def send(self, message: bytes, routing_key: str | None = None) -> None:
         self.sent_bytes.append(message)
+        self.routing_keys.append(routing_key)
 
     @property
     def sent_objects(self) -> list[Any]:
