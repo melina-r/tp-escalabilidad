@@ -293,6 +293,8 @@ services:
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
       - JOIN_AMOUNT=2
+    volumes:
+      - state_count_aggregation_0:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -313,6 +315,8 @@ services:
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
       - JOIN_AMOUNT=2
+    volumes:
+      - state_count_aggregation_1:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -331,6 +335,8 @@ services:
       - AGGREGATION_PREFIX=mean_aggregation
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
+    volumes:
+      - state_mean_aggregation_0:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -349,6 +355,8 @@ services:
       - AGGREGATION_PREFIX=mean_aggregation
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
+    volumes:
+      - state_mean_aggregation_1:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -410,3 +418,9 @@ networks:
   wikipedia_network:
     name: wikipedia_network
     driver: bridge
+
+volumes:
+  state_count_aggregation_0:
+  state_count_aggregation_1:
+  state_mean_aggregation_0:
+  state_mean_aggregation_1:
