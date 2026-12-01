@@ -1,8 +1,10 @@
 import logging
 import os
 import signal
+import struct
 
 from common import middleware
+from common.persistence.wal import CorruptRecordError
 from common.protocol import partial_results
 from common.utils.logger import setup_logging
 from common.utils import heartbeat
@@ -13,6 +15,60 @@ OUTPUT_QUEUE = os.getenv("OUTPUT_QUEUE", "mean_aggregation_queue")
 UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "0"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "100"))
+
+MEAN_STATE_HEADER = struct.Struct("!QQI")  # [ sum, n, cantidad de emisores ]
+EMITTER = struct.Struct("!I")  # [ emitter_id ]
+
+
+def eof_record_id(emitter_id: int) -> str:
+    return f"eof/{emitter_id}"
+
+
+class MeanState:
+    """Estado persistente de un cliente (PersistentState del StateStore).
+
+    Es una proyección del log: suma y cantidad de artículos hasta 2020, y los
+    emisores de EOF vistos. Los artículos de 2021 en adelante no se guardan
+    acá: la emisión final los relee del log.
+    """
+
+    def __init__(self, sum_=0, n=0, eof_emitters=()):
+        self.sum = sum_
+        self.n = n
+        self.eof_emitters = set(eof_emitters)
+
+    def apply(self, payload: bytes) -> None:
+        """Aplica un mensaje crudo del log (BatchResult o EofResult en TLV)."""
+        result = partial_results.from_bytes(payload)
+        if isinstance(result, partial_results.BatchResult):
+            for item in result.results:
+                if item.year <= 2020:
+                    self.sum += item.word_count
+                    self.n += 1
+        elif isinstance(result, partial_results.EofResult):
+            self.eof_emitters.add(result.emitter_id)
+
+    def is_complete(self, upstream_amount: int) -> bool:
+        return len(self.eof_emitters) >= upstream_amount
+
+    def to_bytes(self) -> bytes:
+        emitters = sorted(self.eof_emitters)
+        return MEAN_STATE_HEADER.pack(self.sum, self.n, len(emitters)) + b"".join(
+            EMITTER.pack(e) for e in emitters
+        )
+
+    @staticmethod
+    def from_bytes(data: bytes) -> "MeanState":
+        if len(data) < MEAN_STATE_HEADER.size:
+            raise CorruptRecordError("mean state shorter than its header")
+        sum_, n, count = MEAN_STATE_HEADER.unpack_from(data)
+        if len(data) != MEAN_STATE_HEADER.size + count * EMITTER.size:
+            raise CorruptRecordError(f"mean state length {len(data)} does not match {count} emitters")
+        emitters = [
+            EMITTER.unpack_from(data, MEAN_STATE_HEADER.size + i * EMITTER.size)[0]
+            for i in range(count)
+        ]
+        return MeanState(sum_, n, emitters)
 
 
 class MeanAggregation:

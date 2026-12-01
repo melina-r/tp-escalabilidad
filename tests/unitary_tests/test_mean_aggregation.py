@@ -180,3 +180,59 @@ def test_mean_aggregation_without_articles_before_2020(mean_aggregation_setup):
     # Check that the output queue has no LongArticle messages since there are no articles before 2020
     long_articles = [m for m in flat_objects(worker.output_queue) if isinstance(m, LongArticle)]
     assert len(long_articles) == 0
+
+
+# ------------------------------------------------------------- MeanState
+
+from common.persistence.wal import CorruptRecordError
+from workers.mean_aggregation.src.main import MeanState, eof_record_id
+
+
+def _state_tuple(state):
+    return state.sum, state.n, state.eof_emitters
+
+
+@pytest.mark.parametrize("state", [
+    MeanState(),
+    MeanState(300, 2, [1, 0]),
+    MeanState(2**40, 7, [3]),  # sum > 2^32: por eso es u64
+])
+def test_mean_state_roundtrip(state):
+    assert _state_tuple(MeanState.from_bytes(state.to_bytes())) == _state_tuple(state)
+
+
+def test_mean_state_applies_only_up_to_2020():
+    state = MeanState()
+    state.apply(BatchResult("client_1", [
+        ArticleWordCount("client_1", "a1", 100, 2019),
+        ArticleWordCount("client_1", "a2", 200, 2020),
+        ArticleWordCount("client_1", "a3", 999, 2021),
+    ], "b/0").to_tlv())
+    assert (state.sum, state.n) == (300, 2)
+
+
+def test_mean_state_applies_eof():
+    state = MeanState()
+    state.apply(EofResult("client_1", emitter_id=0).to_tlv())
+    state.apply(EofResult("client_1", emitter_id=0).to_tlv())
+    assert not state.is_complete(2)
+    state.apply(EofResult("client_1", emitter_id=1).to_tlv())
+    assert state.is_complete(2)
+    assert (state.sum, state.n) == (0, 0)
+
+
+@pytest.mark.parametrize("cut", [1, 4])
+def test_mean_state_from_bytes_rejects_short(cut):
+    data = MeanState(1, 1, [0]).to_bytes()
+    with pytest.raises(CorruptRecordError):
+        MeanState.from_bytes(data[:-cut])
+
+
+def test_mean_state_from_bytes_rejects_trailing_bytes():
+    with pytest.raises(CorruptRecordError):
+        MeanState.from_bytes(MeanState(1, 1, [0]).to_bytes() + b"x")
+
+
+def test_eof_record_id_is_per_emitter():
+    assert eof_record_id(0) == eof_record_id(0)
+    assert eof_record_id(0) != eof_record_id(1)
