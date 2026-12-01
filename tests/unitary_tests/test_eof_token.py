@@ -118,6 +118,46 @@ def test_token_visits_every_replica_through_shared_queue():
 
     assert finished == {0: ["client_1"], 1: ["client_1"], 2: ["client_1"]}
 
+def test_barrier_recovers_emitter_count_after_crash(tmp_path):
+    """Un nodo que revive retoma el conteo de EOFs donde quedó."""
+    state_dir = str(tmp_path)
+    barrier = EofTokenBarrier(0, 1, 3, FakeQueue(), state_dir=state_dir)
+    finished = []
+
+    barrier.on_token(EofResult("client_1", emitter_id=0), finished.append)
+    barrier.on_token(EofResult("client_1", emitter_id=1), finished.append)
+    assert finished == []
+
+    # "Crash + restart": instancia nueva sobre el mismo state_dir.
+    revived = EofTokenBarrier(0, 1, 3, FakeQueue(), state_dir=state_dir)
+    revived.on_token(EofResult("client_1", emitter_id=2), finished.append)
+
+    assert finished == ["client_1"]
+
+
+def test_barrier_does_not_double_count_emitter_seen_before_crash(tmp_path):
+    """Un token ya contado que se re-entrega tras el crash no suma de más."""
+    state_dir = str(tmp_path)
+    barrier = EofTokenBarrier(0, 1, 2, FakeQueue(), state_dir=state_dir)
+    finished = []
+
+    barrier.on_token(EofResult("client_1", emitter_id=0), finished.append)
+
+    revived = EofTokenBarrier(0, 1, 2, FakeQueue(), state_dir=state_dir)
+    revived.on_token(EofResult("client_1", emitter_id=0), finished.append)  # duplicado
+    assert finished == []
+
+    revived.on_token(EofResult("client_1", emitter_id=1), finished.append)
+    assert finished == ["client_1"]
+
+
+def test_state_file_is_removed_once_no_client_is_pending(tmp_path):
+    """Criterio de cleanup: el archivo de estado se borra al no quedar clientes."""
+    barrier = EofTokenBarrier(0, 1, 1, FakeQueue(), state_dir=str(tmp_path))
+
+    barrier.on_token(EofResult("client_1", emitter_id=0), lambda _c: None)
+
+    assert list(tmp_path.iterdir()) == []
 
 @pytest.mark.parametrize(
     "replica_id, replica_amount, upstream_amount",

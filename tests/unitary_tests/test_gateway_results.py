@@ -1,0 +1,88 @@
+import importlib
+import sys
+
+import pytest
+
+from common.protocol.partial_results import BatchResult, Before2020En, EofResult, Top20
+
+
+@pytest.fixture
+def gateway(monkeypatch):
+    for name in ("MOM_HOST", "INPUT_QUEUE", "OUTPUT_QUEUE"):
+        monkeypatch.setenv(name, "x")
+    monkeypatch.syspath_prepend("gateway/src")
+    sys.modules.pop("gateway.src.main", None)
+    main = importlib.import_module("gateway.src.main")
+    monkeypatch.setattr(main, "QUERY_COUNT", 3)
+    return main
+
+
+class FakeSocket:
+    def close(self):
+        pass
+
+
+def _setup(gateway, monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        gateway.ext, "send_msg", lambda sock, msg_type, body=None: sent.append((msg_type, body))
+    )
+    sessions = {"c1": {"socket": FakeSocket(), "handler": gateway.MessageHandler("c1")}}
+    seen = {}
+    acks = []
+
+    def feed(message):
+        gateway.consume_result(message, lambda: acks.append("ack"), lambda: acks.append("nack"), sessions, seen)
+
+    return sent, sessions, acks, feed
+
+
+def _batch(batch_id, *items):
+    return BatchResult("c1", list(items), batch_id).to_tlv()
+
+
+def _eof(stage, emitter_id):
+    return EofResult("c1", emitter_id=emitter_id, stage=stage).to_tlv()
+
+
+def test_stage_roundtrips_in_eof():
+    eof = EofResult.from_bytes(_eof("join", 1))
+    assert (eof.stage, eof.emitter_id) == ("join", 1)
+    assert EofResult.from_bytes(EofResult("c1", emitter_id=1).to_tlv()).stage is None
+
+
+def test_duplicate_batch_reaches_client_once(gateway, monkeypatch):
+    sent, _, acks, feed = _setup(gateway, monkeypatch)
+    msg = _batch("join_0/0", Top20("c1", "hotel", 3))
+    feed(msg)
+    feed(msg)
+    assert len(sent) == 1 and acks == ["ack", "ack"]
+
+
+def test_duplicate_eof_does_not_end_the_client(gateway, monkeypatch):
+    sent, sessions, _, feed = _setup(gateway, monkeypatch)
+    for _ in range(3):
+        feed(_eof("year_filter", 0))
+    assert sent == [] and "c1" in sessions
+
+
+def test_same_emitter_id_in_different_stages_counts_separately(gateway, monkeypatch):
+    sent, sessions, _, feed = _setup(gateway, monkeypatch)
+    feed(_eof("year_filter", 0))
+    feed(_eof("mean_aggregation", 0))
+    feed(_eof("mean_aggregation", 0))  # duplicado
+    assert sent == [] and "c1" in sessions
+    feed(_eof("join", 0))
+    assert [t for t, _ in sent] == [gateway.ext.MsgType.END_OF_RECORDS]
+    assert "c1" not in sessions
+
+
+def test_batches_and_eofs_end_to_end_once(gateway, monkeypatch):
+    sent, sessions, _, feed = _setup(gateway, monkeypatch)
+    batch = _batch("gateway/0.0", Before2020En("c1", "http://a", "2019-01-01"))
+    for msg in (batch, _eof("year_filter", 0), batch, _eof("year_filter", 0),
+                _eof("mean_aggregation", 0), _eof("join", 0), _eof("join", 0)):
+        feed(msg)
+    types = [t for t, _ in sent]
+    assert types == [gateway.ext.MsgType.RESULT_BATCH, gateway.ext.MsgType.END_OF_RECORDS]
+    assert "c1" not in sessions

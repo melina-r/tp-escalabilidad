@@ -49,6 +49,9 @@ services:
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
       - YEAR_FILTER_ID=0
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_year_filter_0:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -69,12 +72,15 @@ services:
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
       - YEAR_FILTER_ID=1
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_year_filter_1:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
     networks:
       - wikipedia_network
-    
+
   year_filter_2:
     build:
       context: .
@@ -89,12 +95,15 @@ services:
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
       - YEAR_FILTER_ID=2
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_year_filter_2:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
     networks:
       - wikipedia_network
-  
+
   year_filter_3:
     build:
       context: .
@@ -109,6 +118,9 @@ services:
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
       - YEAR_FILTER_ID=3
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_year_filter_3:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -129,6 +141,9 @@ services:
       - WORD_CLEANER_AMOUNT=4
       - ID=0
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_word_cleaner_0:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -149,6 +164,9 @@ services:
       - WORD_CLEANER_AMOUNT=4
       - ID=1
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_word_cleaner_1:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -169,6 +187,9 @@ services:
       - WORD_CLEANER_AMOUNT=4
       - ID=2
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_word_cleaner_2:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -189,6 +210,9 @@ services:
       - WORD_CLEANER_AMOUNT=4
       - ID=3
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_word_cleaner_3:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -210,6 +234,9 @@ services:
       - WORD_COUNTER_AMOUNT=2
       - ID=0
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_word_counter_0:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -231,6 +258,9 @@ services:
       - WORD_COUNTER_AMOUNT=2
       - ID=1
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_word_counter_1:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -252,6 +282,9 @@ services:
       - ARTICLE_WORD_COUNTER_AMOUNT=2
       - ID=0
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_article_word_counter_0:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -273,6 +306,9 @@ services:
       - ARTICLE_WORD_COUNTER_AMOUNT=2
       - ID=1
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_article_word_counter_1:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -382,7 +418,7 @@ services:
         condition: service_healthy
     networks:
       - wikipedia_network
-  
+
   join_1:
     build:
       context: .
@@ -402,7 +438,7 @@ services:
         condition: service_healthy
     networks:
       - wikipedia_network
-    
+
   monitor:
     build:
       context: .
@@ -430,3 +466,15 @@ volumes:
   state_mean_aggregation_1:
   state_join_0:
   state_join_1:
+  state_year_filter_0:
+  state_year_filter_1:
+  state_year_filter_2:
+  state_year_filter_3:
+  state_word_cleaner_0:
+  state_word_cleaner_1:
+  state_word_cleaner_2:
+  state_word_cleaner_3:
+  state_word_counter_0:
+  state_word_counter_1:
+  state_article_word_counter_0:
+  state_article_word_counter_1:
