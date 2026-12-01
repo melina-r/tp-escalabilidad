@@ -97,64 +97,81 @@ def handle_client_request(client_socket, client_id):
         client_socket.close()
         logging.info("[GATEWAY] Finalizó handle_client_request")
 
-def _drop_session(sessions, eof_counts, client_id):
+def _drop_session(sessions, seen, client_id):
     session = sessions.pop(client_id, None)
-    eof_counts.pop(client_id, None)
+    seen.pop(client_id, None)
     if session is not None:
         try:
             session["socket"].close()
         except Exception:
             logging.exception("[GATEWAY] Error cerrando socket de sesión")
-            pass
+
+
+def consume_result(message, ack, nack, sessions, seen):
+    """Un mensaje de results_queue -> un único RESULT_BATCH hacia el cliente.
+
+    seen[client] = batches ya enviados y emisores de EOF ya contados. Una
+    redelivery (batch o EOF repetido) se ackea y descarta: sin esto un EOF
+    duplicado haría terminar al cliente antes de tiempo. El batch se registra
+    después de enviarlo y antes de ackear."""
+    client_id = None
+    try:
+        client_id = partial_results.PartialResult.extract_client_id(message)
+        session = sessions.get(client_id)
+        if session is None:
+            ack()
+            return
+
+        result = partial_results.from_bytes(message)
+        client_seen = seen.setdefault(client_id, {"batches": set(), "eofs": set()})
+
+        if isinstance(result, partial_results.EofResult):
+            # Los emitter_id se repiten entre etapas: se cuenta (etapa, emisor).
+            client_seen["eofs"].add((result.stage, result.emitter_id))
+            logging.info(
+                f"[GATEWAY] Received EOF from {result.stage}/{result.emitter_id}. "
+                f"EOFs: {len(client_seen['eofs'])}/{QUERY_COUNT}"
+            )
+            ack()
+            if len(client_seen["eofs"]) >= QUERY_COUNT:
+                with SEND_LOCK:
+                    ext.send_msg(session["socket"], ext.MsgType.END_OF_RECORDS)
+                _drop_session(sessions, seen, client_id)
+            return
+
+        batch_id = getattr(result, "batch_id", None)
+        if batch_id is not None and batch_id in client_seen["batches"]:
+            ack()
+            return
+
+        results = [
+            (query_id, fields)
+            for query_id, fields, _ in session["handler"].process_pipeline_messages(message)
+        ]
+        if results:
+            with SEND_LOCK:
+                ext.send_msg(session["socket"], ext.MsgType.RESULT_BATCH, results)
+        if batch_id is not None:
+            client_seen["batches"].add(batch_id)
+        ack()
+    except OSError:
+        _drop_session(sessions, seen, client_id)
+        logging.error("[GATEWAY] Conexión perdida enviando respuesta")
+        ack()
+    except Exception:
+        logging.exception("[GATEWAY] Error procesando resultado de pipeline")
+        nack()
+
 
 def handle_client_response(output_queue, sessions):
     """ Multipexa por client_id, unico consumido de results_queue"""
-    eof_count = {}
+    seen = {}
     logging.info("[GATEWAY] Iniciando handle_client_response")
 
-    def consume_result(message, ack, nack):
-        client_id = None
-        try:
-            client_id= partial_results.PartialResult.extract_client_id(message)
-            session = sessions.get(client_id)
-            if session is None:
-                ack()
-                return
-
-            # Un mensaje de la MOM (posiblemente un BatchResult) -> un único
-            # RESULT_BATCH hacia el cliente, en vez de un RESULT por fila.
-            results = []
-            finished = False
-            for query_id, fields, is_eof in session["handler"].process_pipeline_messages(message):
-                if is_eof:
-                    eof_count[client_id] = eof_count.get(client_id, 0) + 1
-                    logging.info(
-                        f"[GATEWAY] Received EOF for query {query_id}. EOF count: {eof_count[client_id]}"
-                    )
-                    if eof_count[client_id] == QUERY_COUNT:
-                        finished = True
-                        break
-                else:
-                    results.append((query_id, fields))
-
-            if results:
-                with SEND_LOCK:
-                    ext.send_msg(session["socket"], ext.MsgType.RESULT_BATCH, results)
-            ack()
-            if finished:
-                with SEND_LOCK:
-                    ext.send_msg(session["socket"], ext.MsgType.END_OF_RECORDS)
-                _drop_session(sessions, eof_count, client_id)
-        except OSError:
-            _drop_session(sessions, eof_count, client_id)
-            logging.error("[GATEWAY] Conexión perdida enviando respuesta")
-            ack()
-        except Exception:
-            logging.exception("[GATEWAY] Error procesando resultado de pipeline")
-            nack()
-
     try:
-        output_queue.start_consuming(consume_result)
+        output_queue.start_consuming(
+            lambda message, ack, nack: consume_result(message, ack, nack, sessions, seen)
+        )
         # Si la señal llegó mientras se creaba la cola, no hay que empezar a consumir.
     except Exception:
         logging.exception("[GATEWAY] Error en el loop de consumo")

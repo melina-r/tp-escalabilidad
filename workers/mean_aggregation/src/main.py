@@ -104,7 +104,7 @@ class MeanAggregation(StatefulNode):
             self._emit_long_articles(client_id, store, state.sum / state.n)
         else:
             logging.warning(f"[MEAN_AGG] Client {client_id} without articles before 2020 - undefined mean")
-        self.output_queue.send(partial_results.EofResult(client_id, emitter_id=ID).to_tlv())
+        self.output_queue.send(partial_results.EofResult(client_id, emitter_id=ID, stage="mean_aggregation").to_tlv())
 
     def _emit_long_articles(self, client_id, store, mean):
         """Recorre el log en streaming y emite en batches los artículos de 2021

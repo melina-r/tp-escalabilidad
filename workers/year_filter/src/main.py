@@ -37,7 +37,7 @@ class YearFilter:
        
     def _finish_client(self, client_id):
         """Esta réplica ya procesó todos los artículos del cliente: cerrar."""
-        eof = EofResult(client_id, emitter_id=ID).to_tlv()
+        eof = EofResult(client_id, emitter_id=ID, stage="year_filter").to_tlv()
         self.output_queue.send(eof)
         self.next_step_queue.send(eof)
 
