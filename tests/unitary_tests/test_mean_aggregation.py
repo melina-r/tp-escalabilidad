@@ -25,7 +25,7 @@ from workers.mean_aggregation.src.main import MeanAggregation
 
 
 @pytest.fixture
-def mean_aggregation_setup(monkeypatch):
+def mean_aggregation_setup(monkeypatch, tmp_path):
     """Fixture que crea las colas fake y la instancia de MeanAggregation."""
     monkeypatch.setattr("workers.mean_aggregation.src.main.UPSTREAM_AMOUNT", 2)
     word_counter_queue = FakeQueue()
@@ -35,6 +35,7 @@ def mean_aggregation_setup(monkeypatch):
     worker = MeanAggregation(
         input_exchange=FakeQueue(),
         output_queue=FakeQueue(),
+        state_dir=str(tmp_path),
     )
     return worker, word_counter_queue, article_word_counter_queue, ack_handler
 
@@ -236,3 +237,44 @@ def test_mean_state_from_bytes_rejects_trailing_bytes():
 def test_eof_record_id_is_per_emitter():
     assert eof_record_id(0) == eof_record_id(0)
     assert eof_record_id(0) != eof_record_id(1)
+
+
+# ------------------------------------------------- estado por cliente
+
+
+def _new_worker(state_dir):
+    return MeanAggregation(input_exchange=FakeQueue(), output_queue=FakeQueue(), state_dir=str(state_dir))
+
+
+def _batch(batch_id, *articles):
+    return BatchResult("client_1", list(articles), batch_id).to_tlv()
+
+
+def test_client_store_lives_under_state_dir(tmp_path):
+    worker = _new_worker(tmp_path)
+    store, _ = worker._client("client_1")
+    store.log("b/0", _batch("b/0", ArticleWordCount("client_1", "a1", 100, 2019)))
+    store.close()
+    assert (tmp_path / "client_1" / "wal.log").exists()
+
+
+def test_client_is_recovered_lazily_and_cached(tmp_path):
+    worker = _new_worker(tmp_path)
+    assert worker.clients == {}
+    first = worker._client("client_1")
+    assert worker._client("client_1") is first
+    first[0].close()
+
+
+def test_client_recovers_existing_state(tmp_path):
+    worker = _new_worker(tmp_path)
+    store, state = worker._client("client_1")
+    payload = _batch("b/0", ArticleWordCount("client_1", "a1", 100, 2019))
+    store.log("b/0", payload)
+    state.apply(payload)
+    store.close()
+
+    store, state = _new_worker(tmp_path)._client("client_1")
+    assert (state.sum, state.n) == (100, 1)
+    assert store.is_processed("b/0")
+    store.close()
