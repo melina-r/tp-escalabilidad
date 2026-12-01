@@ -15,13 +15,13 @@ class WALWriteError(OSError):
     """Error al escribir en el WAL."""
 
 
-def _encode(batch_id: str, payload: bytes) -> bytes:
+def encode(batch_id: str, payload: bytes) -> bytes:
     """Codifica un batch de mensajes para escribirlo en el WAL."""
     batch_id_bytes = batch_id.encode("utf-8")
     body = ID_LEN.pack(len(batch_id_bytes)) + batch_id_bytes + payload
     return HEADER.pack(len(body),  zlib.crc32(body)) + body
 
-def _decode_body(body: bytes) -> tuple[str, bytes]:
+def decode_body(body: bytes) -> tuple[str, bytes]:
     """Decodifica el cuerpo de un batch de mensajes."""
     id_len = ID_LEN.unpack(body[:ID_LEN.size])[0]
     batch_id = body[ID_LEN.size:ID_LEN.size + id_len].decode("utf-8")
@@ -29,7 +29,7 @@ def _decode_body(body: bytes) -> tuple[str, bytes]:
     return batch_id, payload
 
 
-def _read_record(file: BinaryIO, file_size: int) -> Optional[bytes]:
+def read_record(file: BinaryIO, file_size: int) -> Optional[bytes]:
     """Lee el registro que empieza en la posición actual de `file`.
 
     Devuelve el body validado, o None si `file` está justo al final (no quedan
@@ -88,7 +88,7 @@ class WAL:
             file_size = os.fstat(file.fileno()).st_size
             offset = 0
             try:
-                while _read_record(file, file_size) is not None:
+                while read_record(file, file_size) is not None:
                     offset = file.tell()
             except CorruptRecordError as e:
                 logging.warning(f"Corrupted WAL {self.path}: {e}; truncating")
@@ -115,10 +115,10 @@ class WAL:
         with file:
             file_size = os.fstat(file.fileno()).st_size
             file.seek(start)
-            body = _read_record(file, file_size)
+            body = read_record(file, file_size)
             while body is not None:
-                yield _decode_body(body)
-                body = _read_record(file, file_size)
+                yield decode_body(body)
+                body = read_record(file, file_size)
 
     def _open(self) -> None:
         if self._file is None:
@@ -138,7 +138,7 @@ class WAL:
         proceso: el WAL puede haber quedado con un registro a medias
         """
 
-        data = _encode(batch_id, payload)
+        data = encode(batch_id, payload)
         bytes_total = 0
         bytes_written = 0
 

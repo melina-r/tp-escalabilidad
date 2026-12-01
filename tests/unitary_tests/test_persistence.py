@@ -6,7 +6,7 @@ import pytest
 
 from common.persistence import WAL, atomic_write
 from common.persistence import atomic as atomic_module
-from common.persistence.wal import HEADER, ID_LEN, _encode
+from common.persistence.wal import HEADER, ID_LEN, CorruptRecordError, encode
 
 
 def test_atomic_write_roundtrip(tmp_path):
@@ -86,7 +86,7 @@ def _write_wal(path, records):
 
 def _end_of(records):
     """Offset donde termina el último de `records` en el archivo."""
-    return sum(len(_encode(b, p)) for b, p in records)
+    return sum(len(encode(b, p)) for b, p in records)
 
 
 def _recover_and_replay(path, start=0):
@@ -148,7 +148,7 @@ def test_wal_recover_empty_file(tmp_path):
 def test_wal_truncated_at_every_byte_of_last_record(tmp_path):
     path = tmp_path / "wal.log"
     good_end = _end_of(RECORDS[:2])
-    last_len = len(_encode(*RECORDS[2]))
+    last_len = len(encode(*RECORDS[2]))
     for cut in range(1, last_len):
         path.unlink(missing_ok=True)
         _write_wal(path, RECORDS)
@@ -181,7 +181,7 @@ def test_wal_corrupted_byte_truncates_from_that_record(tmp_path):
     _write_wal(path, RECORDS)
     r2_start = _end_of(RECORDS[:1])
     with open(path, "r+b") as f:
-        f.seek(r2_start + len(_encode(*RECORDS[1])) - 1)  # último byte del payload de r2
+        f.seek(r2_start + len(encode(*RECORDS[1])) - 1)  # último byte del payload de r2
         last = f.read(1)
         f.seek(-1, os.SEEK_CUR)
         f.write(bytes([last[0] ^ 0xFF]))
@@ -390,17 +390,45 @@ def test_wal_reset_without_previous_append(tmp_path):
 # qué se aplicó como si algo se aplicó dos veces.
 
 from common.persistence import StateStore
-from common.persistence.state_store import SNAPSHOT_FILE, WAL_FILE
+from common.persistence.state_store import SNAPSHOT_FILE, SNAPSHOT_HEADER, WAL_FILE
+from common.persistence.wal import decode_body
 
 
-def _apply(state, payload):
-    return state + [payload]
+class ListState:
+    """PersistentState mínimo: [len u32][str utf-8] por item."""
+
+    def __init__(self, items=None):
+        self.items = list(items or [])
+
+    def apply(self, payload):
+        self.items.append(payload.decode())
+
+    def to_bytes(self):
+        out = b""
+        for item in self.items:
+            b = item.encode()
+            out += ID_LEN.pack(len(b)) + b
+        return out
+
+    @staticmethod
+    def from_bytes(data):
+        items, pos = [], 0
+        while pos < len(data):
+            (n,) = ID_LEN.unpack_from(data, pos)
+            pos += ID_LEN.size
+            items.append(data[pos:pos + n].decode())
+            pos += n
+        return ListState(items)
 
 
-def _recover(dir_path):
-    store = StateStore(str(dir_path))
-    state = store.recover([], _apply)
-    return store, state
+def _recover(dir_path, keep_log=False):
+    store = StateStore(str(dir_path), keep_log=keep_log)
+    return store, store.recover(ListState()).items
+
+
+@pytest.mark.parametrize("items", [[], ["uno"], ["uno", "", "ñandú"]])
+def test_list_state_roundtrip(items):
+    assert ListState.from_bytes(ListState(items).to_bytes()).items == items
 
 
 def test_store_empty_directory(tmp_path):
@@ -415,7 +443,7 @@ def test_store_wal_without_snapshot(tmp_path):
     store.close()
 
     store, state = _recover(tmp_path)
-    assert state == [b"uno", b"dos"]
+    assert state == ["uno", "dos"]
     assert store.is_processed("b1") and store.is_processed("b2")
     assert not (tmp_path / SNAPSHOT_FILE).exists()
 
@@ -423,32 +451,33 @@ def test_store_wal_without_snapshot(tmp_path):
 def test_store_snapshot_without_wal(tmp_path):
     store, _ = _recover(tmp_path)
     store.log("b1", b"uno")
-    store.checkpoint([b"uno"])
+    store.checkpoint(ListState(["uno"]))
     store.close()
     (tmp_path / WAL_FILE).unlink()
 
     store, state = _recover(tmp_path)
-    assert state == [b"uno"]
+    assert state == ["uno"]
     assert store.is_processed("b1")
 
 
 def test_store_snapshot_plus_later_wal(tmp_path):
     store, _ = _recover(tmp_path)
     store.log("b1", b"uno")
-    store.checkpoint([b"uno"])
+    store.checkpoint(ListState(["uno"]))
     store.log("b2", b"dos")
     store.close()
 
     _, state = _recover(tmp_path)
-    assert state == [b"uno", b"dos"]
+    assert state == ["uno", "dos"]
 
 
 def test_store_crash_between_snapshot_and_reset(tmp_path, monkeypatch):
     """Registros en el WAL y en el snapshot a la vez no se aplican dos veces."""
-    store, state = _recover(tmp_path)
+    store = StateStore(str(tmp_path))
+    state = store.recover(ListState())
     for batch_id, payload in [("b1", b"uno"), ("b2", b"dos")]:
         store.log(batch_id, payload)
-        state = _apply(state, payload)
+        state.apply(payload)
 
     def crash():
         raise OSError("caida")
@@ -460,7 +489,7 @@ def test_store_crash_between_snapshot_and_reset(tmp_path, monkeypatch):
     assert (tmp_path / WAL_FILE).stat().st_size > 0
 
     _, state = _recover(tmp_path)
-    assert state == [b"uno", b"dos"]
+    assert state == ["uno", "dos"]
 
 
 def test_store_duplicate_ids_in_wal_applied_once(tmp_path):
@@ -472,7 +501,7 @@ def test_store_duplicate_ids_in_wal_applied_once(tmp_path):
     wal.close()
 
     _, state = _recover(tmp_path)
-    assert state == [b"uno", b"dos"]
+    assert state == ["uno", "dos"]
 
 
 def test_store_wal_cut_mid_record(tmp_path):
@@ -485,21 +514,169 @@ def test_store_wal_cut_mid_record(tmp_path):
         f.truncate(wal_path.stat().st_size - 2)
 
     store, state = _recover(tmp_path)
-    assert state == [b"uno"]
+    assert state == ["uno"]
     assert not store.is_processed("b2")
 
 
 def test_store_leftover_snapshot_tmp(tmp_path):
     store, _ = _recover(tmp_path)
     store.log("b1", b"uno")
-    store.checkpoint([b"uno"])
+    store.checkpoint(ListState(["uno"]))
     store.close()
     (tmp_path / (SNAPSHOT_FILE + ".tmp")).write_bytes(b"snapshot a medio escribir")
 
-    store, state = _recover(tmp_path)
-    assert state == [b"uno"]
+    store = StateStore(str(tmp_path))
+    state = store.recover(ListState())
+    assert state.items == ["uno"]
     store.log("b2", b"dos")
-    store.checkpoint(state + [b"dos"])
+    state.apply(b"dos")
+    store.checkpoint(state)
     store.close()
     assert not (tmp_path / (SNAPSHOT_FILE + ".tmp")).exists()
-    assert _recover(tmp_path)[1] == [b"uno", b"dos"]
+    assert _recover(tmp_path)[1] == ["uno", "dos"]
+
+
+# ------------------------------------------------- StateStore keep_log=True
+
+
+def test_store_keep_log_checkpoint_does_not_truncate(tmp_path):
+    store, _ = _recover(tmp_path, keep_log=True)
+    store.log("b1", b"uno")
+    size = (tmp_path / WAL_FILE).stat().st_size
+    store.checkpoint(ListState(["uno"]))
+    store.close()
+    assert (tmp_path / WAL_FILE).stat().st_size == size
+
+
+def test_store_keep_log_replays_only_after_offset(tmp_path, monkeypatch):
+    store, _ = _recover(tmp_path, keep_log=True)
+    store.log("b1", b"uno")
+    store.checkpoint(ListState(["uno"]))
+    store.log("b2", b"dos")
+    store.close()
+
+    calls = []
+    original_apply = ListState.apply
+
+    def counting_apply(self, payload):
+        calls.append(payload)
+        original_apply(self, payload)
+
+    monkeypatch.setattr(ListState, "apply", counting_apply)
+    store, state = _recover(tmp_path, keep_log=True)
+    assert calls == [b"dos"]
+    assert state == ["uno", "dos"]
+    assert store.is_processed("b1") and store.is_processed("b2")
+
+
+def test_store_keep_log_crash_before_checkpoint(tmp_path):
+    store, _ = _recover(tmp_path, keep_log=True)
+    store.log("b1", b"uno")
+    store.log("b2", b"dos")
+    store.close()
+
+    _, state = _recover(tmp_path, keep_log=True)
+    assert state == ["uno", "dos"]
+
+
+def test_store_iter_log_includes_checkpointed_records(tmp_path):
+    store, _ = _recover(tmp_path, keep_log=True)
+    store.log("b1", b"uno")
+    store.checkpoint(ListState(["uno"]))
+    store.log("b2", b"dos")
+    store.close()
+
+    store, _ = _recover(tmp_path, keep_log=True)
+    log = store.iter_log()
+    assert iter(log) is log
+    assert list(log) == [("b1", b"uno"), ("b2", b"dos")]
+
+
+# ------------------------------------------------------- formato snapshot
+
+
+def _snapshot_with_one_checkpoint(dir_path):
+    store, _ = _recover(dir_path)
+    store.log("b1", b"uno")
+    store.checkpoint(ListState(["uno"]))
+    store.close()
+    return dir_path / SNAPSHOT_FILE
+
+
+def _write_raw_snapshot(dir_path, body):
+    """Snapshot con CRC válido y body arbitrario, para probar el parser."""
+    (dir_path / SNAPSHOT_FILE).write_bytes(encode("snapshot", body))
+
+
+def test_store_snapshot_binary_layout(tmp_path):
+    """Especificación del formato: [offset u64][n_ids u32]([len u32][id])*[estado]."""
+    raw = _snapshot_with_one_checkpoint(tmp_path).read_bytes()
+    _, body = decode_body(raw[HEADER.size:])
+    expected = (
+        SNAPSHOT_HEADER.pack(0, 1)
+        + ID_LEN.pack(2) + b"b1"
+        + ListState(["uno"]).to_bytes()
+    )
+    assert body == expected
+
+
+def test_store_snapshot_ids_are_sorted(tmp_path):
+    store, _ = _recover(tmp_path)
+    for batch_id in ["b3", "b1", "b2"]:
+        store.log(batch_id, b"x")
+    store.checkpoint(ListState())
+    store.close()
+    _, body = decode_body((tmp_path / SNAPSHOT_FILE).read_bytes()[HEADER.size:])
+    assert body.index(b"b1") < body.index(b"b2") < body.index(b"b3")
+
+
+def test_store_big_offset_roundtrip(tmp_path):
+    """El offset es u64: no se corta en 2^32."""
+    big = 2**40
+    _write_raw_snapshot(tmp_path, SNAPSHOT_HEADER.pack(big, 0))
+    offset, ids, state = StateStore(str(tmp_path))._load_snapshot()
+    assert (offset, ids, state) == (big, set(), b"")
+
+
+@pytest.mark.parametrize("cut", [1, HEADER.size, HEADER.size + 3])
+def test_store_truncated_snapshot_raises(tmp_path, cut):
+    path = _snapshot_with_one_checkpoint(tmp_path)
+    data = path.read_bytes()
+    path.write_bytes(data[: len(data) - cut])
+    with pytest.raises(CorruptRecordError):
+        _recover(tmp_path)
+
+
+def test_store_corrupted_byte_in_snapshot_raises(tmp_path):
+    path = _snapshot_with_one_checkpoint(tmp_path)
+    data = bytearray(path.read_bytes())
+    data[-1] ^= 0xFF
+    path.write_bytes(bytes(data))
+    with pytest.raises(CorruptRecordError):
+        _recover(tmp_path)
+
+
+def test_store_trailing_garbage_in_snapshot_raises(tmp_path):
+    path = _snapshot_with_one_checkpoint(tmp_path)
+    path.write_bytes(path.read_bytes() + b"x")
+    with pytest.raises(CorruptRecordError):
+        _recover(tmp_path)
+
+
+def test_store_empty_snapshot_raises(tmp_path):
+    (tmp_path / SNAPSHOT_FILE).write_bytes(b"")
+    with pytest.raises(CorruptRecordError):
+        _recover(tmp_path)
+
+
+@pytest.mark.parametrize("body", [
+    b"\x00" * (SNAPSHOT_HEADER.size - 1),                    # header incompleto
+    SNAPSHOT_HEADER.pack(0, 1),                              # falta el id anunciado
+    SNAPSHOT_HEADER.pack(0, 1) + ID_LEN.pack(2)[:2],         # header de id incompleto
+    SNAPSHOT_HEADER.pack(0, 1) + ID_LEN.pack(99) + b"b1",    # id_len pasa el buffer
+])
+def test_store_malformed_snapshot_with_valid_crc_raises(tmp_path, body):
+    """El CRC no detecta un body mal armado: lo detecta el chequeo de largos."""
+    _write_raw_snapshot(tmp_path, body)
+    with pytest.raises(CorruptRecordError):
+        _recover(tmp_path)

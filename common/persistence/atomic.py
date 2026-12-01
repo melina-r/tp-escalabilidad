@@ -11,12 +11,12 @@ def atomic_write(path: str, data: bytes) -> None:
     `.tmp`); cada nodo escribe sólo su propia carpeta de estado.
 
     Ejemplo:
-        >>> import pickle
+        >>> import json
         >>> state = {"sum": 1234, "n": 10}
         >>> atomic_write("/state/mean_aggregation_0/client_1/snapshot.bin",
-        ...              pickle.dumps(state))
+        ...              json.dumps(state).encode())
         >>> with open("/state/mean_aggregation_0/client_1/snapshot.bin", "rb") as f:
-        ...     pickle.loads(f.read())
+        ...     json.loads(f.read())
         {'sum': 1234, 'n': 10}
     """
     dir_path = os.path.dirname(path) or "."

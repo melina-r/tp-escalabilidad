@@ -13,4 +13,3 @@ def fsync_dir(dir_path: str) -> None:
     finally:
         os.close(dir_fd)
 
-    
