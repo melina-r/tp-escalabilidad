@@ -7,6 +7,7 @@ import queue
 import socket
 import signal
 import threading
+import uuid
 from contextlib import ExitStack
 import pyarrow.parquet as pq
 
@@ -24,8 +25,13 @@ OUTPUTS = {
     4: ("top_words.csv", ["word", "count"]),
     5: ("long_articles.csv", ["url", "word_count"]),
 }
-CLIENT_BATCH_SIZE = int(os.environ.get("CLIENT_BATCH_SIZE", 500))
 RESULT_LOG_EVERY = int(os.environ.get("RESULT_LOG_EVERY", 100))
+
+
+def derive_client_id():
+    """uuid v5 (str) que identifica a este cliente. Tiene que ser determinístico:
+    tras una caída el cliente lo recalcula igual y el gateway lo reconoce."""
+
 
 
 class Client:
@@ -33,6 +39,8 @@ class Client:
     def __init__(self):
         self.closed = False
         self.server_socket = None
+        self.client_id = None
+        self.batch_size = None
         self._sender_error = None
         self._receiver_error = None
         self._ack_queue = queue.Queue()
@@ -50,6 +58,7 @@ class Client:
         self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             self.server_socket.connect((server_host, server_port))
+            self.client_id, self.batch_size = ext.client_hello(self.server_socket, derive_client_id())
         except Exception as e:
             self.disconnect()
             raise
@@ -102,13 +111,14 @@ class Client:
             else:
                 paths = [input_path]
 
+            seq = 0
             for i, path in enumerate(paths, 1):
                 logging.info(f"Processing {path}")
                 done_gb += os.path.getsize(path) / 1e9
                 logging.info("[%d/%d] %.2f/%.2f GB (%.0f%%)", i, len(paths), done_gb, total_gb, done_gb / total_gb * 100)
                 parquet_file = pq.ParquetFile(path)
                 for record_batch in parquet_file.iter_batches(
-                    batch_size=CLIENT_BATCH_SIZE,
+                    batch_size=self.batch_size,
                 ):
                     if error_event.is_set():
                         return
@@ -116,7 +126,8 @@ class Client:
                         [(k, self._serialize_value(v)) for k, v in row.items()]
                         for row in record_batch.to_pylist()
                     ]
-                    self._send_and_wait(ext.MsgType.ARTICLE_BATCH, batch)
+                    self._send_and_wait(ext.MsgType.ARTICLE_BATCH, seq, batch)
+                    seq += 1
 
             ext.send_msg(self.server_socket, ext.MsgType.END_OF_RECORDS)
             msg_type, _ = self._ack_queue.get()

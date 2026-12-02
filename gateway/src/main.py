@@ -22,6 +22,7 @@ OUTPUT_QUEUE = os.environ["OUTPUT_QUEUE"]
 YEAR_FILTER_AMOUNT = int(os.environ.get("YEAR_FILTER_AMOUNT", 1))
 QUERY_COUNT = int(os.environ.get("QUERY_COUNT", YEAR_FILTER_AMOUNT + 2))
 BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 100))
+HANDSHAKE_TIMEOUT = float(os.environ.get("HANDSHAKE_TIMEOUT", 5))
 WORKER_POOL_SIZE = int(os.environ.get("WORKER_POOL_SIZE", str(os.cpu_count() or 4)))
 SEND_LOCK = multiprocessing.Lock()
 
@@ -31,6 +32,19 @@ def _shutdown_socket(sock):
         sock.shutdown(socket.SHUT_RDWR)
     except OSError:
         pass
+
+
+def handshake(client_socket):
+    """HELLO(client_id) -> HELLO_ACK(client_id, BATCH_SIZE). Devuelve el client_id.
+    shortcut: bloquea el accept loop hasta HANDSHAKE_TIMEOUT por conexión."""
+    client_socket.settimeout(HANDSHAKE_TIMEOUT)
+    msg_type, client_id = ext.recv_msg(client_socket)
+    if msg_type != ext.MsgType.HELLO:
+        raise ValueError(f"Expected HELLO, got message type {msg_type}")
+    client_id = str(uuid.UUID(client_id))
+    ext.send_msg(client_socket, ext.MsgType.HELLO_ACK, client_id, BATCH_SIZE)
+    client_socket.settimeout(None)
+    return client_id
 
 
 def handle_client_request(client_socket, client_id):
@@ -46,42 +60,26 @@ def handle_client_request(client_socket, client_id):
     signal.signal(signal.SIGINT, on_signal)
     handler = MessageHandler(client_id=client_id)
     input_queue = None
-    seq = 0
     try:
-        batch = []
         input_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
         while not stop.is_set():
             msg_type, body = ext.recv_msg(client_socket)
 
-            if msg_type == ext.MsgType.ARTICLE:
-                batch.append(handler.parse_article(body))
-                if len(batch) >= BATCH_SIZE:
-                    input_queue.send(BatchResult(client_id, batch, f"gateway/{seq}").to_tlv())
-                    seq += 1
-                    batch.clear()
+            if msg_type == ext.MsgType.ARTICLE_BATCH:
+                # Un mensaje del cliente = un batch del pipeline; el id sale del seq
+                # del cliente, así un reenvío tras una caída repite el mismo id.
+                seq, rows = body
+                articles = [handler.parse_article(fields) for fields in rows]
+                input_queue.send(BatchResult(client_id, articles, f"gateway/{seq}").to_tlv())
                 with SEND_LOCK:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
                 continue
 
             if msg_type == ext.MsgType.END_OF_RECORDS:
-                if batch:
-                    input_queue.send(BatchResult(client_id, batch, f"gateway/{seq}").to_tlv())
-                    seq += 1
                 input_queue.send(handler.create_eof().to_tlv())
                 with SEND_LOCK:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
                 return
-
-            if msg_type == ext.MsgType.ARTICLE_BATCH:
-                for fields in body:                      # body = list[list[str]]
-                    batch.append(handler.parse_article(fields))
-                    if len(batch) >= BATCH_SIZE:
-                        input_queue.send(BatchResult(client_id, batch, f"gateway/{seq}").to_tlv())
-                        seq += 1   
-                        batch.clear()
-                with SEND_LOCK:
-                    ext.send_msg(client_socket, ext.MsgType.ACK)
-                continue
 
             raise ValueError(f"Unexpected client message type: {msg_type}")
     except (OSError, EOFError):
@@ -205,7 +203,7 @@ def main():
             _shutdown_socket(server_socket)
             for session in sessions.values():
                 _shutdown_socket(session["socket"])
-                
+
         signal.signal(signal.SIGTERM, signal_handler)
         signal.signal(signal.SIGINT, signal_handler)
         try:
@@ -218,7 +216,16 @@ def main():
                     break
 
                 logging.info("[GATEWAY] Accepted connection from client")
-                client_id = str(uuid.uuid4())
+                try:
+                    client_id = handshake(client_socket)
+                except (OSError, EOFError, ValueError, KeyError):
+                    logging.exception("[GATEWAY] Handshake fallido, cerrando conexión")
+                    client_socket.close()
+                    continue
+                previous = sessions.get(client_id)
+                if previous is not None:
+                    logging.warning(f"[GATEWAY] Client {client_id} reconectó, cerrando sesión previa")
+                    _shutdown_socket(previous["socket"])
                 sessions[client_id] = {
                     "socket": client_socket,
                     "handler": MessageHandler(client_id),

@@ -16,6 +16,7 @@ docker compose down
 """
 
 import socket
+import uuid
 
 from common.protocol import external_protocol as ext
 
@@ -43,8 +44,9 @@ def test_before_2020_en():
     results = []
 
     with socket.create_connection(("localhost", 8080), timeout=10) as client:
-        for article in articles:
-            ext.send_msg(client, ext.MsgType.ARTICLE, article)
+        ext.client_hello(client, str(uuid.uuid4()))
+        for seq, article in enumerate(articles):
+            ext.send_msg(client, ext.MsgType.ARTICLE_BATCH, seq, [article])
 
         ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
 

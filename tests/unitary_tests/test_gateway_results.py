@@ -1,9 +1,14 @@
 import importlib
+import socket
 import sys
+import uuid
 
 import pytest
 
+from common.protocol import partial_results
 from common.protocol.partial_results import BatchResult, Before2020En, EofResult, Top20
+
+ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "name", "url"]
 
 
 @pytest.fixture
@@ -86,3 +91,65 @@ def test_batches_and_eofs_end_to_end_once(gateway, monkeypatch):
     types = [t for t, _ in sent]
     assert types == [gateway.ext.MsgType.RESULT_BATCH, gateway.ext.MsgType.END_OF_RECORDS]
     assert "c1" not in sessions
+
+
+@pytest.fixture
+def pair():
+    client, server = socket.socketpair()
+    try:
+        yield client, server
+    finally:
+        client.close()
+        server.close()
+
+
+def test_handshake_confirms_uuid_and_announces_batch_size(gateway, pair):
+    client, server = pair
+    client_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, "client-a"))
+    gateway.ext.send_msg(client, gateway.ext.MsgType.HELLO, client_id)
+
+    assert gateway.handshake(server) == client_id
+    assert gateway.ext.recv_msg(client) == (
+        gateway.ext.MsgType.HELLO_ACK, (client_id, gateway.BATCH_SIZE)
+    )
+
+
+def test_handshake_rejects_non_uuid_and_non_hello(gateway, pair):
+    client, server = pair
+    gateway.ext.send_msg(client, gateway.ext.MsgType.HELLO, "not-a-uuid")
+    with pytest.raises(ValueError):
+        gateway.handshake(server)
+
+    gateway.ext.send_msg(client, gateway.ext.MsgType.ACK)
+    with pytest.raises(ValueError):
+        gateway.handshake(server)
+
+
+def test_each_client_message_is_one_batch_with_the_clients_seq(gateway, pair, monkeypatch):
+    client, server = pair
+    published = []
+
+    class FakeQueue:
+        def __init__(self, host, name):
+            pass
+
+        def send(self, data):
+            published.append(data)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(gateway, "MessageMiddlewareQueueRabbitMQ", FakeQueue)
+    monkeypatch.setattr(gateway.signal, "signal", lambda *args: None)
+    ext = gateway.ext
+    article = list(zip(ARTICLE_COLS, ["abs", "2019-01-01", "2020-06-11", "en", "n", "http://a"]))
+    # seq 7 a propósito: el id sale del cliente, no de un contador del gateway.
+    ext.send_msg(client, ext.MsgType.ARTICLE_BATCH, 7, [article, article])
+    ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
+
+    gateway.handle_client_request(server, "c1")
+
+    batch, eof = (partial_results.from_bytes(m) for m in published)
+    assert (batch.batch_id, len(batch.results)) == ("gateway/7", 2)
+    assert isinstance(eof, EofResult)
+    assert [ext.recv_msg(client) for _ in range(2)] == [(ext.MsgType.ACK, None)] * 2
