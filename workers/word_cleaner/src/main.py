@@ -34,6 +34,7 @@ class WordCleaner:
         self.output_word_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_WORDS_QUEUE) if output_word_counter is None else output_word_counter
         self.output_article_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_ARTICLES_QUEUE) if output_article_counter is None else output_article_counter
         self.eof_barrier = EofTokenBarrier(ID, WORD_CLEANER_AMOUNT, UPSTREAM_AMOUNT, self.input_queue)
+        self._emitted = {}
 
     def process_data_message(self, body, ack, nack):
         try:
@@ -61,10 +62,11 @@ class WordCleaner:
                 outs.append(out)
             if outs:
                 payload = partial_results.BatchResult(
-                    result.client, outs, f"{result.batch_id}.0"
+                    result.client, outs, f"{result.batch_id}.0", emitter_id=ID
                 ).to_tlv()
                 self.output_word_counter.send(payload)
                 self.output_article_counter.send(payload)
+                self._emitted[result.client] = self._emitted.get(result.client, 0) + 1
         else:
             logging.error(f"Unknown message type: {type(result)}")
             ack()
@@ -72,7 +74,8 @@ class WordCleaner:
         ack()
 
     def _forward_eof(self, client_id):
-        eof = partial_results.EofResult(client_id, emitter_id=ID).to_tlv()
+        n = self._emitted.pop(client_id, 0)
+        eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=n).to_tlv()
         self.output_article_counter.send(eof)
         self.output_word_counter.send(eof)
 

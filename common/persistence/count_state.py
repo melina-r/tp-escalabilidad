@@ -15,24 +15,32 @@ class CountState:
     cada StateStore ya es de un solo cliente. Lo usan CountAggregation y Join.
     """
 
-    def __init__(self, words=None, eof_emitters=()):
+    def __init__(self, words=None, eof_emitters=(), expected=None, received=None):
         self.words = words if words is not None else {}  # palabra -> [count, en, fr]
         self.eof_emitters = set(eof_emitters)
+        self.expected = expected or {}
+        self.received = received or {}
 
     def apply(self, payload: bytes) -> None:
         """Aplica un mensaje crudo del log (BatchResult o EofResult en TLV)."""
         result = partial_results.from_bytes(payload)
         if isinstance(result, partial_results.EofResult):
             self.eof_emitters.add(result.emitter_id)
+            if result.emitted is not None:
+                self.expected[result.emitter_id] = result.emitted
             return
+        if result.emitter_id >= 0:
+            self.received[result.emitter_id] = self.received.get(result.emitter_id, 0) + 1
         for item in result.results:
             total = self.words.setdefault(item.word, [0, 0, 0])
             total[0] += item.count
             total[1] += item.lang.get("en", 0)
             total[2] += item.lang.get("fr", 0)
 
-    def is_complete(self, upstream_amount: int) -> bool:
-        return len(self.eof_emitters) >= upstream_amount
+    def is_complete(self, upstream_amount):
+        if len(self.eof_emitters) < upstream_amount:
+            return False
+        return all(self.received.get(e, 0) >= n for e, n in self.expected.items())
 
     def __str__(self):
         return f"words={len(self.words)} eofs={sorted(self.eof_emitters)}"
@@ -41,11 +49,18 @@ class CountState:
         emitters = sorted(self.eof_emitters)
         parts = [HEADER.pack(len(emitters))]
         parts.extend(HEADER.pack(e) for e in emitters)
+        parts.append(HEADER.pack(len(self.expected)))
+        for e, n in self.expected.items():
+            parts.append(HEADER.pack(e) + HEADER.pack(n))
+        parts.append(HEADER.pack(len(self.received)))
+        for e, n in self.received.items():
+            parts.append(HEADER.pack(e) + HEADER.pack(n))
         parts.append(HEADER.pack(len(self.words)))
         for word, counts in self.words.items():
             encoded = word.encode("utf-8")
             parts.append(HEADER.pack(len(encoded)) + encoded + WORD.pack(*counts))
         return b"".join(parts)
+
 
     @staticmethod
     def from_bytes(data: bytes) -> "CountState":
@@ -60,6 +75,14 @@ class CountState:
             return values
 
         emitters = [take(HEADER)[0] for _ in range(take(HEADER)[0])]
+        expected = {}
+        for _ in range(take(HEADER)[0]):
+            e, n = take(HEADER)[0], take(HEADER)[0]
+            expected[e] = n
+        received = {}
+        for _ in range(take(HEADER)[0]):
+            e, n = take(HEADER)[0], take(HEADER)[0]
+            received[e] = n
         words = {}
         for _ in range(take(HEADER)[0]):
             (length,) = take(HEADER)
@@ -70,4 +93,4 @@ class CountState:
             words[word] = list(take(WORD))
         if pos != len(data):
             raise CorruptRecordError(f"count state has {len(data) - pos} trailing bytes")
-        return CountState(words, emitters)
+        return CountState(words, emitters, expected, received)

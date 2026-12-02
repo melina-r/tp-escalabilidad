@@ -35,6 +35,7 @@ def build_year_filter():
     year_filter.next_step_queue = FakeQueue()
     year_filter.input_queue = FakeQueue()
     year_filter.eof_barrier = EofTokenBarrier(0, 1, 1, year_filter.input_queue)
+    year_filter._emitted = {}
     return year_filter
 
 

@@ -117,6 +117,8 @@ def _drop_session(sessions, eof_counts, client_id):
 def handle_client_response(output_queue, sessions):
     """ Multipexa por client_id, unico consumido de results_queue"""
     eof_count = {}
+    expected = {}
+    received = {}
     logging.info("[GATEWAY] Iniciando handle_client_response")
 
     def consume_result(message, ack, nack):
@@ -129,19 +131,24 @@ def handle_client_response(output_queue, sessions):
                 ack()
                 return
 
+            # Tracking de batches por emisor: el END_OF_RECORDS no sale hasta
+            # recibir todos los batches que cada EOF declaró.
+            result = partial_results.from_bytes(message)
+            if isinstance(result, partial_results.BatchResult) and result.emitter_id >= 0:
+                counts = received.setdefault(client_id, {})
+                counts[result.emitter_id] = counts.get(result.emitter_id, 0) + 1
+            elif isinstance(result, partial_results.EofResult) and result.emitted is not None:
+                expected.setdefault(client_id, {})[result.emitter_id] = result.emitted
+
             # Un mensaje de la MOM (posiblemente un BatchResult) -> un único
             # RESULT_BATCH hacia el cliente, en vez de un RESULT por fila.
             results = []
-            finished = False
             for query_id, fields, is_eof in session["handler"].process_pipeline_messages(message):
                 if is_eof:
                     eof_count[client_id] = eof_count.get(client_id, 0) + 1
                     logging.info(
                         f"[GATEWAY] Received EOF for query {query_id}. EOF count: {eof_count[client_id]}"
                     )
-                    if eof_count[client_id] == QUERY_COUNT:
-                        finished = True
-                        break
                 else:
                     results.append((query_id, fields))
 
@@ -149,10 +156,17 @@ def handle_client_response(output_queue, sessions):
                 with SEND_LOCK:
                     ext.send_msg(session["socket"], ext.MsgType.RESULT_BATCH, results)
             ack()
-            if finished:
+            expected_counts = expected.get(client_id, {})
+            counts_met = all(
+                received.get(client_id, {}).get(e, 0) >= n
+                for e, n in expected_counts.items()
+            )
+            if eof_count.get(client_id, 0) >= QUERY_COUNT and counts_met:
                 with SEND_LOCK:
                     ext.send_msg(session["socket"], ext.MsgType.END_OF_RECORDS)
                 _drop_session(sessions, eof_count, client_id)
+                expected.pop(client_id, None)
+                received.pop(client_id, None)
         except OSError:
             _drop_session(sessions, eof_count, client_id)
             logging.error("[GATEWAY] Conexión perdida enviando respuesta")
