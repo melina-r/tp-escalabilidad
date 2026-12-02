@@ -12,13 +12,14 @@ ARTICLE_COLS = ["abstract", "date_created", "date_modified", "in_language", "nam
 
 
 @pytest.fixture
-def gateway(monkeypatch):
+def gateway(monkeypatch, tmp_path):
     for name in ("MOM_HOST", "INPUT_QUEUE", "OUTPUT_QUEUE"):
         monkeypatch.setenv(name, "x")
     monkeypatch.syspath_prepend("gateway/src")
     sys.modules.pop("gateway.src.main", None)
     main = importlib.import_module("gateway.src.main")
     monkeypatch.setattr(main, "QUERY_COUNT", 3)
+    monkeypatch.setattr(main, "STATE_DIR", str(tmp_path / "state"))
     return main
 
 
@@ -91,6 +92,70 @@ def test_batches_and_eofs_end_to_end_once(gateway, monkeypatch):
     types = [t for t, _ in sent]
     assert types == [gateway.ext.MsgType.RESULT_BATCH, gateway.ext.MsgType.END_OF_RECORDS]
     assert "c1" not in sessions
+
+
+def _restart(gateway, monkeypatch):
+    """Simula un gateway nuevo: sesión de c1 sin resultados vistos en memoria,
+    ledgers reabiertos desde STATE_DIR."""
+    sent = []
+    monkeypatch.setattr(
+        gateway.ext, "send_msg", lambda sock, msg_type, body=None: sent.append((msg_type, body))
+    )
+    sessions = {"c1": {"socket": FakeSocket(), "handler": gateway.MessageHandler("c1")}}
+    seen = gateway.recover_ledgers()
+    acks = []
+    return sent, sessions, seen, lambda m: gateway.consume_result(
+        m, lambda: acks.append("ack"), lambda: acks.append("nack"), sessions, seen
+    )
+
+
+def test_dedup_survives_a_gateway_restart(gateway, monkeypatch):
+    sent, _, seen, feed = _restart(gateway, monkeypatch)
+    batch = _batch("join_0/0", Top20("c1", "hotel", 3))
+    feed(batch)
+    feed(_eof("year_filter", 0))
+    feed(_eof("year_filter", 0))
+    assert len(sent) == 1 and len(seen["c1"].eofs) == 1
+
+    sent, sessions, seen, feed = _restart(gateway, monkeypatch)  # el gateway cae y vuelve
+    feed(batch)                      # redelivery: no se reenvía
+    feed(_eof("year_filter", 0))     # redelivery: no cuenta de nuevo
+    assert sent == [] and len(seen["c1"].eofs) == 1
+
+    feed(_eof("mean_aggregation", 0))
+    feed(_eof("join", 0))            # los 3 EOFs sumaron a través del reinicio
+    assert [t for t, _ in sent] == [gateway.ext.MsgType.END_OF_RECORDS]
+    assert "c1" not in sessions and not seen
+
+
+def test_finished_client_leaves_nothing_on_disk(gateway, monkeypatch):
+    _, _, seen, feed = _restart(gateway, monkeypatch)
+    for stage in ("year_filter", "mean_aggregation", "join"):
+        feed(_eof(stage, 0))
+    assert gateway.recover_ledgers() == {}
+
+
+def test_results_for_unknown_client_create_no_state(gateway, monkeypatch):
+    _, sessions, seen, feed = _restart(gateway, monkeypatch)
+    sessions.clear()
+    feed(_batch("join_0/0", Top20("c1", "hotel", 3)))
+    assert gateway.recover_ledgers() == {}
+
+
+def test_pending_end_of_records_is_sent_after_reconnect(gateway, monkeypatch):
+    _, _, seen, feed = _restart(gateway, monkeypatch)
+    for stage in ("year_filter", "mean_aggregation"):
+        feed(_eof(stage, 0))
+    # El gateway cae después de ackear el último EOF, antes de mandar END_OF_RECORDS.
+    monkeypatch.setattr(gateway.ext, "send_msg", lambda *a: (_ for _ in ()).throw(OSError()))
+    feed(_eof("join", 0))
+    seen["c1"].store.close()  # el proceso muerto suelta sus archivos (Windows no borra abiertos)
+
+    sent, sessions, seen, _ = _restart(gateway, monkeypatch)
+    assert seen["c1"].complete()
+    gateway._finish_session(sessions, seen, "c1")
+    assert [t for t, _ in sent] == [gateway.ext.MsgType.END_OF_RECORDS]
+    assert gateway.recover_ledgers() == {}
 
 
 @pytest.fixture
