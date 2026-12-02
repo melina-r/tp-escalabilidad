@@ -1,8 +1,11 @@
 import logging
 import os
 import signal
+import struct
 
 from common import middleware
+from common.persistence.stateful_node import EOF_RECORD_PREFIX, StatefulNode, eof_record_id
+from common.persistence.wal import CorruptRecordError
 from common.protocol import partial_results
 from common.utils.logger import setup_logging
 from common.utils import heartbeat
@@ -13,69 +16,117 @@ OUTPUT_QUEUE = os.getenv("OUTPUT_QUEUE", "mean_aggregation_queue")
 UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "0"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "mean_aggregation")
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "100"))
+STATE_DIR = os.getenv("STATE_DIR", "/state")
+CHECKPOINT_INTERVAL = int(os.getenv("CHECKPOINT_INTERVAL", "100"))
+
+MEAN_STATE_HEADER = struct.Struct("!QQI")  # [ sum, n, cantidad de emisores ]
+EMITTER = struct.Struct("!I")  # [ emitter_id ]
 
 
-class MeanAggregation:
-    def __init__(self, input_exchange=None, output_queue=None):
-        self.input_exchange = input_exchange or middleware.MessageMiddlewareExchangeRabbitMQ(
-            MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{ID}"]
+class MeanState:
+    """Estado persistente de un cliente (PersistentState del StateStore).
+
+    Es una proyección del log: suma y cantidad de artículos hasta 2020, y los
+    emisores de EOF vistos. Los artículos de 2021 en adelante no se guardan
+    acá: la emisión final los relee del log.
+    """
+
+    def __init__(self, sum_=0, n=0, eof_emitters=()):
+        self.sum = sum_
+        self.n = n
+        self.eof_emitters = set(eof_emitters)
+
+    def apply(self, payload: bytes) -> None:
+        """Aplica un mensaje crudo del log (BatchResult o EofResult en TLV)."""
+        result = partial_results.from_bytes(payload)
+        if isinstance(result, partial_results.BatchResult):
+            for item in result.results:
+                if item.year <= 2020:
+                    self.sum += item.word_count
+                    self.n += 1
+        elif isinstance(result, partial_results.EofResult):
+            self.eof_emitters.add(result.emitter_id)
+
+    def __str__(self):
+        return f"sum={self.sum} n={self.n} eofs={sorted(self.eof_emitters)}"
+
+    def is_complete(self, upstream_amount: int) -> bool:
+        return len(self.eof_emitters) >= upstream_amount
+
+    def to_bytes(self) -> bytes:
+        emitters = sorted(self.eof_emitters)
+        return MEAN_STATE_HEADER.pack(self.sum, self.n, len(emitters)) + b"".join(
+            EMITTER.pack(e) for e in emitters
+        )
+
+    @staticmethod
+    def from_bytes(data: bytes) -> "MeanState":
+        if len(data) < MEAN_STATE_HEADER.size:
+            raise CorruptRecordError("mean state shorter than its header")
+        sum_, n, count = MEAN_STATE_HEADER.unpack_from(data)
+        if len(data) != MEAN_STATE_HEADER.size + count * EMITTER.size:
+            raise CorruptRecordError(f"mean state length {len(data)} does not match {count} emitters")
+        emitters = [
+            EMITTER.unpack_from(data, MEAN_STATE_HEADER.size + i * EMITTER.size)[0]
+            for i in range(count)
+        ]
+        return MeanState(sum_, n, emitters)
+
+
+class MeanAggregation(StatefulNode):
+    STATE_CLASS = MeanState
+    KEEP_LOG = True  # la emisión final relee los artículos de 2021 en adelante
+    LOG_TAG = "MEAN_AGG"
+
+    def __init__(self, input_exchange=None, output_queue=None, state_dir=None):
+        self.input_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(
+            MOM_HOST,
+            AGGREGATION_PREFIX,
+            [f"{AGGREGATION_PREFIX}_{ID}"],
+            queue_name=f"{AGGREGATION_PREFIX}_{ID}",
         ) if input_exchange is None else input_exchange
         self.output_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE) if output_queue is None else output_queue
-        self.state = {}
-        self.eof_by_client = {}
+        super().__init__(state_dir or STATE_DIR)
 
-    def _process_data(self, rec):
-        logging.info(f"[MEAN_AGG] Procesando datos del cliente {rec.client}: {rec.word_count}")
-        state = self.state.setdefault(rec.client, {"sum": 0, "n": 0, "buffer": []})
-        if rec.year <= 2020:
-            state["sum"] += rec.word_count
-            state["n"] += 1
-        else:
-            state["buffer"].append((rec.url, rec.word_count))
+    @property
+    def upstream_amount(self):
+        return UPSTREAM_AMOUNT
 
-    def _process_eof(self, client_id):
-        logging.info("[MEAN_AGG] Received EOF")
-        self.eof_by_client[client_id] = self.eof_by_client.get(client_id, 0) + 1
-        if self.eof_by_client[client_id] < UPSTREAM_AMOUNT:
-            return
-        state = self.state.pop(client_id, {"sum": 0, "n": 0, "buffer": []})
-        if state["n"] > 0:
-            mean = state["sum"] / state["n"]
+    @property
+    def checkpoint_interval(self):
+        return CHECKPOINT_INTERVAL
 
-            for i, (url, count) in enumerate(state["buffer"]):
-                if count > mean:
-                    self.output_queue.send(partial_results.BatchResult(client_id, [partial_results.LongArticle(client_id, url, count)], f"mean_agg_{ID}/{i}").to_tlv())
+    def _valid_item(self, item):
+        return isinstance(item, partial_results.ArticleWordCount)
+
+    def _emit(self, client_id, store, state):
+        if state.n > 0:
+            self._emit_long_articles(client_id, store, state.sum / state.n)
         else:
             logging.warning(f"[MEAN_AGG] Client {client_id} without articles before 2020 - undefined mean")
-
         self.output_queue.send(partial_results.EofResult(client_id, emitter_id=ID).to_tlv())
-        self.eof_by_client.pop(client_id, None)
 
-    def process_message(self, body, ack, nack):
-        try:
-            result = partial_results.from_bytes(body)
-        except ValueError:
-            nack()
-            return
+    def _emit_long_articles(self, client_id, store, mean):
+        """Recorre el log en streaming y emite en batches los artículos de 2021
+        en adelante que superan la media. En memoria hay a lo sumo un batch."""
+        batch, index = [], 0
+        for record_id, payload in store.iter_log():
+            if record_id.startswith(EOF_RECORD_PREFIX):
+                continue
+            results = partial_results.BatchResult.from_bytes(payload).results
+            for item in results:
+                if item.year >= 2021 and item.word_count > mean:
+                    batch.append(partial_results.LongArticle(client_id, item.url, item.word_count))
+                    if len(batch) == BATCH_SIZE:
+                        self._send_batch(client_id, batch, index)
+                        batch, index = [], index + 1
+        if batch:
+            self._send_batch(client_id, batch, index)
 
-        if isinstance(result, partial_results.BatchResult):
-            if not all(
-                isinstance(item, partial_results.ArticleWordCount)
-                for item in result.results
-            ):
-                logging.error("Batch contains a non-ArticleWordCount result")
-                nack()
-                return
-            for item in result.results:
-                self._process_data(item)
-        elif isinstance(result, partial_results.EofResult):
-            self._process_eof(result.client)
-        else:
-            logging.error(f"Unknown result type: {type(result)}")
-            nack()
-            return
-
-        ack()
+    def _send_batch(self, client_id, items, index):
+        self.output_queue.send(
+            partial_results.BatchResult(client_id, items, f"mean_agg_{ID}/{index}").to_tlv()
+        )
 
     def handle_sigterm(self, signum, frame):
         self.input_exchange.add_callback_threadsafe(

@@ -271,9 +271,7 @@ class MessageMiddlewareQueueRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMidd
                 exchange="",
                 routing_key=self.queue_name,
                 body=message,
-                properties=pika.BasicProperties(
-                    delivery_mode=pika.DeliveryMode.Persistent
-                ),
+                properties=pika.BasicProperties(),
             )
         except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
@@ -282,7 +280,8 @@ class MessageMiddlewareQueueRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMidd
 
 
 class MessageMiddlewareExchangeRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMiddlewareExchange):
-    def __init__(self, host, exchange_name, routing_keys):
+    def __init__(self, host, exchange_name, routing_keys, queue_name=None):
+
         super().__init__(host)
         self.exchange_name = exchange_name
         self.routing_keys = routing_keys
@@ -290,29 +289,20 @@ class MessageMiddlewareExchangeRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageM
             self.channel.exchange_declare(
                 exchange=self.exchange_name, exchange_type="topic"
             )
-
-        except AMQPConnectionError:
-            raise MessageMiddlewareDisconnectedError()
-        except Exception as e:
-            raise MessageMiddlewareMessageError() from e
-
-    def start_consuming(self, on_message_callback):
-        try:
-            if self.queue_name is None:
-                result = self.channel.queue_declare("", exclusive=True)
-                self.queue_name = result.method.queue
-            
-            for routing_key in self.routing_keys:
-                self.channel.queue_bind(
-                    exchange=self.exchange_name,
-                    queue=self.queue_name,
-                    routing_key=routing_key,
+            if queue_name is not None:
+                self.channel.queue_declare(
+                    queue=queue_name, durable=True, exclusive=False
                 )
-            super().start_consuming(on_message_callback)
+                for routing_key in self.routing_keys:
+                    self.channel.queue_bind(
+                        exchange=self.exchange_name,
+                        queue=queue_name,
+                        routing_key=routing_key,
+                    )
+                self.queue_name = queue_name
+
         except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
-        except (MessageMiddlewareDisconnectedError, MessageMiddlewareMessageError):
-            raise
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
     
