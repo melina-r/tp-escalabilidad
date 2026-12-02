@@ -23,7 +23,10 @@ class CountAggregation:
         if BATCH_SIZE < 1:
             raise ValueError("COUNT_AGGREGATION_BATCH_SIZE must be greater than zero")
         self.input_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(
-            MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{ID}"]
+            MOM_HOST,
+            AGGREGATION_PREFIX,
+            [f"{AGGREGATION_PREFIX}_{ID}"],
+            queue_name=f"{AGGREGATION_PREFIX}_{ID}",
         ) if input_exchange is None else input_exchange
         self.output_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, OUTPUT_EXCHANGE, []) if output_queue is None else output_queue
         self.merged = {}

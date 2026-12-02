@@ -26,7 +26,12 @@ class ArticleWordCounter:
         else:
             self.data_output_exchange = []
             for i in range(AGGREGATION_AMOUNT):
-                self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, AGGREGATION_PREFIX, [f"{AGGREGATION_PREFIX}_{i}"]))
+                self.data_output_exchange.append(middleware.MessageMiddlewareExchangeRabbitMQ(
+                    MOM_HOST,
+                    AGGREGATION_PREFIX,
+                    [f"{AGGREGATION_PREFIX}_{i}"],
+                    queue_name=f"{AGGREGATION_PREFIX}_{i}",
+                ))
 
 
     def _process_eof(self, client_id):
