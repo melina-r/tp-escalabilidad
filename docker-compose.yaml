@@ -329,6 +329,7 @@ services:
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
       - JOIN_AMOUNT=2
+      - STATE_DIR=/state
     volumes:
       - state_count_aggregation_0:/state
     depends_on:
@@ -351,6 +352,7 @@ services:
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
       - JOIN_AMOUNT=2
+      - STATE_DIR=/state
     volumes:
       - state_count_aggregation_1:/state
     depends_on:
@@ -371,6 +373,7 @@ services:
       - AGGREGATION_PREFIX=mean_aggregation
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
     volumes:
       - state_mean_aggregation_0:/state
     depends_on:
@@ -391,6 +394,7 @@ services:
       - AGGREGATION_PREFIX=mean_aggregation
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
     volumes:
       - state_mean_aggregation_1:/state
     depends_on:
@@ -411,6 +415,7 @@ services:
       - UPSTREAM_AMOUNT=2
       - HEARTBEAT_PORT=9500
       - ID=0
+      - STATE_DIR=/state
     volumes:
       - state_join_0:/state
     depends_on:
@@ -431,6 +436,7 @@ services:
       - UPSTREAM_AMOUNT=2
       - HEARTBEAT_PORT=9500
       - ID=1
+      - STATE_DIR=/state
     volumes:
       - state_join_1:/state
     depends_on:
@@ -478,3 +484,9 @@ volumes:
   state_word_counter_1:
   state_article_word_counter_0:
   state_article_word_counter_1:
+  state_count_aggregation_0:
+  state_count_aggregation_1:
+  state_mean_aggregation_0:
+  state_mean_aggregation_1:
+  state_join_0:
+  state_join_1:
