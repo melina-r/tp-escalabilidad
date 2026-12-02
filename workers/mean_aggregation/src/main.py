@@ -47,7 +47,8 @@ class MeanState:
                 self.expected[result.emitter_id] = result.emitted
             return
         if isinstance(result, partial_results.BatchResult):
-            self.received[result.emitter_id] = result.received.get(result.emitter_id, 0) + 1
+            if result.emitter_id >= 0:
+                self.received[result.emitter_id] = self.received.get(result.emitter_id, 0) + 1
             for item in result.results:
                 if item.year <= 2020:
                     self.sum += item.word_count
@@ -63,22 +64,43 @@ class MeanState:
 
     def to_bytes(self) -> bytes:
         emitters = sorted(self.eof_emitters)
-        return MEAN_STATE_HEADER.pack(self.sum, self.n, len(emitters)) + b"".join(
-            EMITTER.pack(e) for e in emitters
-        )
+        parts = [MEAN_STATE_HEADER.pack(self.sum, self.n, len(emitters))]
+        parts.extend(EMITTER.pack(e) for e in emitters)
+        parts.append(EMITTER.pack(len(self.expected)))
+        for e, n in self.expected.items():
+            parts.append(EMITTER.pack(e) + EMITTER.pack(n))
+        parts.append(EMITTER.pack(len(self.received)))
+        for e, n in self.received.items():
+            parts.append(EMITTER.pack(e) + EMITTER.pack(n))
+        return b"".join(parts)
 
     @staticmethod
     def from_bytes(data: bytes) -> "MeanState":
         if len(data) < MEAN_STATE_HEADER.size:
             raise CorruptRecordError("mean state shorter than its header")
         sum_, n, count = MEAN_STATE_HEADER.unpack_from(data)
-        if len(data) != MEAN_STATE_HEADER.size + count * EMITTER.size:
-            raise CorruptRecordError(f"mean state length {len(data)} does not match {count} emitters")
-        emitters = [
-            EMITTER.unpack_from(data, MEAN_STATE_HEADER.size + i * EMITTER.size)[0]
-            for i in range(count)
-        ]
-        return MeanState(sum_, n, emitters)
+        pos = MEAN_STATE_HEADER.size
+
+        def take(fmt):
+            nonlocal pos
+            if pos + fmt.size > len(data):
+                raise CorruptRecordError(f"mean state truncated at {pos}")
+            value = fmt.unpack_from(data, pos)[0]
+            pos += fmt.size
+            return value
+
+        emitters = [take(EMITTER) for _ in range(count)]
+        expected = {}
+        for _ in range(take(EMITTER)):
+            e = take(EMITTER)
+            expected[e] = take(EMITTER)
+        received = {}
+        for _ in range(take(EMITTER)):
+            e = take(EMITTER)
+            received[e] = take(EMITTER)
+        if pos != len(data):
+            raise CorruptRecordError(f"mean state has {len(data) - pos} trailing bytes")
+        return MeanState(sum_, n, emitters, expected, received)
 
 
 class MeanAggregation(StatefulNode):
@@ -108,15 +130,17 @@ class MeanAggregation(StatefulNode):
         return isinstance(item, partial_results.ArticleWordCount)
 
     def _emit(self, client_id, store, state):
+        emitted = 0
         if state.n > 0:
-            self._emit_long_articles(client_id, store, state.sum / state.n)
+            emitted = self._emit_long_articles(client_id, store, state.sum / state.n)
         else:
             logging.warning(f"[MEAN_AGG] Client {client_id} without articles before 2020 - undefined mean")
-        self.output_queue.send(partial_results.EofResult(client_id, emitter_id=ID).to_tlv())
+        self.output_queue.send(partial_results.EofResult(client_id, emitter_id=ID, emitted=emitted).to_tlv())
 
     def _emit_long_articles(self, client_id, store, mean):
         """Recorre el log en streaming y emite en batches los artículos de 2021
-        en adelante que superan la media. En memoria hay a lo sumo un batch."""
+        en adelante que superan la media. En memoria hay a lo sumo un batch.
+        Devuelve cuántos batches emitió."""
         batch, index = [], 0
         for record_id, payload in store.iter_log():
             if record_id.startswith(EOF_RECORD_PREFIX):
@@ -130,10 +154,12 @@ class MeanAggregation(StatefulNode):
                         batch, index = [], index + 1
         if batch:
             self._send_batch(client_id, batch, index)
+            index += 1
+        return index
 
     def _send_batch(self, client_id, items, index):
         self.output_queue.send(
-            partial_results.BatchResult(client_id, items, f"mean_agg_{ID}/{index}").to_tlv()
+            partial_results.BatchResult(client_id, items, f"mean_agg_{ID}/{index}", emitter_id=ID).to_tlv()
         )
 
     def handle_sigterm(self, signum, frame):

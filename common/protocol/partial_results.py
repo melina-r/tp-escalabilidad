@@ -91,12 +91,12 @@ class BatchResult(PartialResult):
             raise ValueError("Batch items must be non-EOF results for the same client")
         self.results = list(results)
         self.batch_id = batch_id
-        self.emiter_id = emitter_id
+        self.emitter_id = emitter_id
 
     def to_tlv(self):
         fields = [(FieldType.CLIENT_ID, self.client), (FieldType.BATCH_ID, self.batch_id)]
-        if self.emiter_id >= 0:
-            fields.append((FieldType.EMITTER_ID, self.emiter_id))
+        if self.emitter_id >= 0:
+            fields.append((FieldType.EMITTER_ID, self.emitter_id))
         fields.extend(
             (FieldType.BATCH_ITEM, result.to_tlv()) for result in self.results
         )

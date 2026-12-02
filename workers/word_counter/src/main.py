@@ -25,6 +25,7 @@ class WordCounter:
             raise ValueError("WORD_COUNTER_BATCH_SIZE must be greater than zero")
         self.input_queue = input_queue or middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
         self.eof_barrier = EofTokenBarrier(ID, WORD_COUNTER_AMOUNT, WORD_CLEANER_AMOUNT, self.input_queue)
+        self._emitted = {}
         if output_queue is not None:
             self.data_output_exchange = [output_queue]
         else:
@@ -38,8 +39,9 @@ class WordCounter:
                 ))
 
     def _process_eof(self, client_id):
-        eof = partial_results.EofResult(client_id, emitter_id=ID).to_tlv()
-        for data_output_exchange in self.data_output_exchange:
+        counts = self._emitted.pop(client_id, {})
+        for target, data_output_exchange in enumerate(self.data_output_exchange):
+            eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=counts.get(target, 0)).to_tlv()
             data_output_exchange.send(eof)
 
     def process_data_message(self, body, ack, nack):
@@ -68,7 +70,9 @@ class WordCounter:
                     items_by_target.setdefault(target, []).append(wc)
             for target, items in items_by_target.items():
                 self.data_output_exchange[target].send(
-                    partial_results.BatchResult(result.client, items, f"{result.batch_id}.{target}").to_tlv())
+                    partial_results.BatchResult(result.client, items, f"{result.batch_id}.{target}", emitter_id=ID).to_tlv())
+                counts = self._emitted.setdefault(result.client, {})
+                counts[target] = counts.get(target, 0) + 1
         else:
             logging.error(f"Unknown message type: {type(result)}")
             ack()

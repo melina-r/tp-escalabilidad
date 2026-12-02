@@ -29,7 +29,8 @@ class CountState:
             if result.emitted is not None:
                 self.expected[result.emitter_id] = result.emitted
             return
-        self.received[result.emitter_id] = self.received.get(result.emitter_id, 0) + 1
+        if result.emitter_id >= 0:
+            self.received[result.emitter_id] = self.received.get(result.emitter_id, 0) + 1
         for item in result.results:
             total = self.words.setdefault(item.word, [0, 0, 0])
             total[0] += item.count
@@ -48,14 +49,18 @@ class CountState:
         emitters = sorted(self.eof_emitters)
         parts = [HEADER.pack(len(emitters))]
         parts.extend(HEADER.pack(e) for e in emitters)
+        parts.append(HEADER.pack(len(self.expected)))
+        for e, n in self.expected.items():
+            parts.append(HEADER.pack(e) + HEADER.pack(n))
+        parts.append(HEADER.pack(len(self.received)))
+        for e, n in self.received.items():
+            parts.append(HEADER.pack(e) + HEADER.pack(n))
         parts.append(HEADER.pack(len(self.words)))
-        for emitter, count in self.words.items():
-            encoded = str(emitter).encode("utf-8")
-            parts.append(HEADER.pack(len(encoded)) + encoded + WORD.pack(count))
-        for emitter, count in self.received.items():
-            encoded = str(emitter).encode("utf-8")
-            parts.append(HEADER.pack(len(encoded)) + encoded + WORD.pack(count))
+        for word, counts in self.words.items():
+            encoded = word.encode("utf-8")
+            parts.append(HEADER.pack(len(encoded)) + encoded + WORD.pack(*counts))
         return b"".join(parts)
+
 
     @staticmethod
     def from_bytes(data: bytes) -> "CountState":
@@ -78,6 +83,14 @@ class CountState:
         for _ in range(take(HEADER)[0]):
             e, n = take(HEADER)[0], take(HEADER)[0]
             received[e] = n
+        words = {}
+        for _ in range(take(HEADER)[0]):
+            (length,) = take(HEADER)
+            if pos + length > len(data):
+                raise CorruptRecordError(f"count state word past end at {pos}")
+            word = data[pos:pos + length].decode("utf-8")
+            pos += length
+            words[word] = list(take(WORD))
         if pos != len(data):
-            raise CorruptRecordError(...)
-        return CountState({}, emitters, expected, received)
+            raise CorruptRecordError(f"count state has {len(data) - pos} trailing bytes")
+        return CountState(words, emitters, expected, received)

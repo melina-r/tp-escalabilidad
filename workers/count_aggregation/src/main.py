@@ -58,13 +58,15 @@ class CountAggregation(StatefulNode):
             for word, (count, en, fr) in sorted(state.words.items())
         ]
         routing = f"join_{crc32(client_id.encode('utf-8')) % JOIN_AMOUNT}"
+        count = 0
         for i, offset in enumerate(range(0, len(words), BATCH_SIZE)):
             batch = partial_results.BatchResult(
-                client_id, words[offset : offset + BATCH_SIZE], f"count_agg_{ID}/{i}"
+                client_id, words[offset : offset + BATCH_SIZE], f"count_agg_{ID}/{i}", emitter_id=ID
             )
             self.output_exchange.send(batch.to_tlv(), routing_key=routing)
+            count += 1
         self.output_exchange.send(
-            partial_results.EofResult(client_id, emitter_id=ID).to_tlv(), routing_key=routing)
+            partial_results.EofResult(client_id, emitter_id=ID, emitted=count).to_tlv(), routing_key=routing)
 
     def handle_sigterm(self, signum, frame):
         self.input_exchange.add_callback_threadsafe(
