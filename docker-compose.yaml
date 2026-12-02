@@ -29,6 +29,9 @@ services:
       - PYTHONUNBUFFERED=1
       - YEAR_FILTER_AMOUNT=4
       - HEARTBEAT_PORT=9500
+      - STATE_DIR=/state
+    volumes:
+      - state_gateway:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -82,7 +85,7 @@ services:
         condition: service_healthy
     networks:
       - wikipedia_network
-    
+
   year_filter_2:
     build:
       context: .
@@ -106,7 +109,7 @@ services:
         condition: service_healthy
     networks:
       - wikipedia_network
-  
+
   year_filter_3:
     build:
       context: .
@@ -438,7 +441,7 @@ services:
         condition: service_healthy
     networks:
       - wikipedia_network
-  
+
   join_1:
     build:
       context: .
@@ -459,7 +462,7 @@ services:
         condition: service_healthy
     networks:
       - wikipedia_network
-    
+
   monitor:
     build:
       context: .
@@ -482,6 +485,12 @@ networks:
     driver: bridge
 
 volumes:
+  state_count_aggregation_0:
+  state_count_aggregation_1:
+  state_mean_aggregation_0:
+  state_mean_aggregation_1:
+  state_join_0:
+  state_join_1:
   state_year_filter_0:
   state_year_filter_1:
   state_year_filter_2:
@@ -494,9 +503,4 @@ volumes:
   state_word_counter_1:
   state_article_word_counter_0:
   state_article_word_counter_1:
-  state_count_aggregation_0:
-  state_count_aggregation_1:
-  state_mean_aggregation_0:
-  state_mean_aggregation_1:
-  state_join_0:
-  state_join_1:
+  state_gateway:

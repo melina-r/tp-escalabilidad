@@ -15,6 +15,17 @@ class FakeChannel:
         self.consuming = False
         self.declared_queues = []
         self.bindings = []
+        self.confirms = False
+        self.published = []
+
+    def confirm_delivery(self):
+        self.confirms = True
+
+    def basic_publish(self, **kwargs):
+        # Como pika: sólo con confirms se entera de que el broker lo rechazó.
+        if self.confirms and kwargs["body"] == b"rechazado":
+            raise mw.pika.exceptions.NackError([])
+        self.published.append(kwargs["body"])
 
     def exchange_declare(self, **kwargs):
         pass
@@ -173,3 +184,16 @@ def test_exchange_without_queue_name_cannot_consume(fake_pika):
     with pytest.raises(MessageMiddlewareMessageError):
         exchange.start_consuming(lambda body, ack, nack: None)
     exchange.close()
+
+
+@pytest.mark.parametrize("build", [
+    lambda: mw.MessageMiddlewareQueueRabbitMQ("host", "q"),
+    lambda: mw.MessageMiddlewareExchangeRabbitMQ("host", "ex", ["a"]),
+])
+def test_publish_not_confirmed_by_the_broker_fails(fake_pika, build):
+    publisher = build()
+    publisher.send(b"ok")
+    with pytest.raises(MessageMiddlewareMessageError):
+        publisher.send(b"rechazado")
+    assert publisher.channel.published == [b"ok"]
+    publisher.close()

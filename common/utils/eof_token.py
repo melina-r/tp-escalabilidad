@@ -45,7 +45,6 @@ class EofTokenBarrier:
             os.path.join(state_dir, f"eof_barrier_{replica_id}.bin")
             if state_dir else None
         )
-        self._upstream_eofs_by_client = self._load_state() or {}
         state = self._load_state()
         self._pending = state.get("pending", {})
         self._finished = state.get("finished", {})
@@ -86,12 +85,14 @@ class EofTokenBarrier:
                 emitters.add(eof.emitter_id)
                 self._save_state()
             if len(emitters) >= self.upstream_amount:
+                # Emitir antes de olvidar: una caída en el medio repite el EOF (los
+                # consumidores lo deduplican); al revés lo perdería.
                 on_client_finished(eof.client)
-
                 self._pending.pop(eof.client, None)
                 self._finished[eof.client] = set()
                 finished = True
-                
+                self._save_state()
+
         if len(eof.seen) >= self.replica_amount:
             if finished:
                 completed = self._finished[eof.client]

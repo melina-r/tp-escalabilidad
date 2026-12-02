@@ -37,9 +37,10 @@ class YearFilter:
         self._emitted = {}
            
     def _finish_client(self, client_id):
+        """Esta réplica ya procesó todos los artículos del cliente: cerrar."""
         counts = self._emitted.pop(client_id, {})
-        self.output_queue.send(EofResult(client_id, emitter_id=ID, emitted=counts.get("out", 0)).to_tlv())
-        self.next_step_queue.send(EofResult(client_id, emitter_id=ID, emitted=counts.get("next", 0)).to_tlv())
+        self.output_queue.send(EofResult(client_id, emitter_id=ID, emitted=counts.get("out", 0), stage="year_filter").to_tlv())
+        self.next_step_queue.send(EofResult(client_id, emitter_id=ID, emitted=counts.get("next", 0), stage="year_filter").to_tlv())
 
     def process_data_message(self, message, ack, nack):
         try:

@@ -66,7 +66,7 @@ class Join(StatefulNode):
         ]
         for i, item in enumerate(results):
             self.output_queue.send(BatchResult(client_id, [item], f"join_{ID}/{i}", emitter_id=ID).to_tlv())
-        self.output_queue.send(EofResult(client_id, emitter_id=ID, emitted=len(results)).to_tlv())
+        self.output_queue.send(EofResult(client_id, emitter_id=ID, emitted=len(results), stage="join").to_tlv())
 
     def handle_sigterm(self, signum, frame):
         logging.info(f"[JOIN] Señal {signum} recibida. Deteniendo servicios...")

@@ -132,9 +132,14 @@ class StateStore:
             pos += id_len
         return offset, ids, body[pos:]
 
-    def iter_log(self) -> Iterator[tuple[str, bytes]]:
-        """(batch_id, payload) de todo el WAL, en streaming. Llamar después de recover()."""
-        return self._wal.replay()
+    def iter_log(self, start: int = 0) -> Iterator[tuple[str, bytes]]:
+        """(batch_id, payload) del WAL desde el offset `start`, en streaming.
+        Llamar después de recover()."""
+        return self._wal.replay(start)
+
+    def log_size(self) -> int:
+        """Offset donde termina el último registro."""
+        return self._wal.size()
 
     def close(self) -> None:
         self._wal.close()

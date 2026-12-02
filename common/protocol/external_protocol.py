@@ -1,3 +1,4 @@
+import socket as socket_module
 from asyncio import IncompleteReadError
 
 UINT32_SIZE = 4
@@ -11,6 +12,7 @@ class MsgType:
     ARTICLE_BATCH = 5
     RESULT_BATCH = 6
     HELLO = 7
+    HELLO_ACK = 8
 
 def serialize_uint32(u):
     return u.to_bytes(UINT32_SIZE, "big")
@@ -69,8 +71,10 @@ def _recv_article(socket):
     return [(_recv_string(socket), _recv_string(socket)) for _ in range(field_count)]
 
 def _recv_article_batch(socket):
+    """(seq, artículos): seq es el número de batch que asigna el cliente."""
+    seq = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
     batch_size = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
-    return [_recv_article(socket) for _ in range(batch_size)]
+    return seq, [_recv_article(socket) for _ in range(batch_size)]
 
 def _recv_result(socket):
     query_id = deserialize_query_id(_recv_sized(socket, QUERY_ID_SIZE))
@@ -88,6 +92,20 @@ def _recv_empty(socket):
     return None
 
 
+def _recv_hello(socket):
+    """(client_id, batches de resultados que el cliente ya tiene en disco, done).
+    done=True: el cliente ya guardó todo y el servidor puede olvidarlo."""
+    client_id = _recv_string(socket)
+    received = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
+    done = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
+    return client_id, received, bool(done)
+
+
+def _recv_hello_ack(socket):
+    """(client_id confirmado, batch_size que el cliente debe usar)."""
+    return _recv_string(socket), deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
+
+
 RECV_MSG_HANDLERS = {
     MsgType.ARTICLE: _recv_article,
     MsgType.RESULT: _recv_result,
@@ -95,11 +113,18 @@ RECV_MSG_HANDLERS = {
     MsgType.END_OF_RECORDS: _recv_empty,
     MsgType.ARTICLE_BATCH: _recv_article_batch,
     MsgType.RESULT_BATCH: _recv_result_batch,
-    MsgType.HELLO: _recv_string,
+    MsgType.HELLO: _recv_hello,
+    MsgType.HELLO_ACK: _recv_hello_ack,
 }
 
-def _write_hello(buf, client_id):
+def _write_hello(buf, client_id, received=0, done=False):
     _write_string(buf, client_id)
+    buf += serialize_uint32(received)
+    buf += serialize_uint32(int(done))
+
+def _write_hello_ack(buf, client_id, batch_size):
+    _write_string(buf, client_id)
+    buf += serialize_uint32(batch_size)
 
 def result_rows(msg_type, body):
     """Aplana RESULT y RESULT_BATCH a una lista de (query_id, fields)."""
@@ -132,7 +157,8 @@ def _write_article(buf, fields):
     _write_article_payload(buf, fields)
 
 
-def _write_article_batch(buf, fields_list):
+def _write_article_batch(buf, seq, fields_list):
+    buf += serialize_uint32(seq)
     buf += serialize_uint32(len(fields_list))
     for fields in fields_list:
         _write_article_payload(buf, fields)
@@ -164,6 +190,7 @@ SEND_MSG_HANDLERS = {
     MsgType.ACK: _write_empty,
     MsgType.END_OF_RECORDS: _write_empty,
     MsgType.HELLO: _write_hello,
+    MsgType.HELLO_ACK: _write_hello_ack,
 }
 
 
@@ -175,3 +202,24 @@ def encode_msg(msg_type, *args):
 
 def send_msg(socket, msg_type, *args):
     socket.sendall(encode_msg(msg_type, *args))
+
+
+def enable_keepalive(socket):
+    """Si el otro extremo muere sin mandar FIN (docker kill), el recv() ocioso
+    falla en ~25s en vez de bloquearse para siempre."""
+    socket.setsockopt(socket_module.SOL_SOCKET, socket_module.SO_KEEPALIVE, 1)
+    for option, value in (("TCP_KEEPIDLE", 10), ("TCP_KEEPINTVL", 5), ("TCP_KEEPCNT", 3)):
+        if hasattr(socket_module, option):
+            socket.setsockopt(
+                socket_module.IPPROTO_TCP, getattr(socket_module, option), value
+            )
+
+
+def client_hello(socket, client_id, received=0, done=False):
+    """Handshake del lado cliente: HELLO(client_id, received, done) -> HELLO_ACK.
+    Devuelve (client_id confirmado por el servidor, batch_size)."""
+    send_msg(socket, MsgType.HELLO, client_id, received, done)
+    msg_type, body = recv_msg(socket)
+    if msg_type != MsgType.HELLO_ACK:
+        raise TypeError(f"Expected a HELLO_ACK message, got {msg_type}")
+    return body

@@ -73,6 +73,8 @@ class _MessageMiddlewareRabbitMQBase:
                 pika.ConnectionParameters(host=host, heartbeat=HEARTBEAT_SECONDS)
             )
             self.channel = self.connection.channel()
+            # Publisher confirmes, TODO: chequear performance
+            self.channel.confirm_delivery()
         except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
@@ -305,7 +307,7 @@ class MessageMiddlewareExchangeRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageM
             raise MessageMiddlewareDisconnectedError()
         except Exception as e:
             raise MessageMiddlewareMessageError() from e
-    
+
     def send(self, message, routing_key=None):
         keys = [routing_key] if routing_key is not None else self.routing_keys
         try:

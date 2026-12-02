@@ -5,14 +5,15 @@ services:
       dockerfile: client/Dockerfile
     container_name: client_1
     environment:
-      - CLIENT_ID=1
       - SERVER_HOST=gateway
       - SERVER_PORT=8080
       - INPUT_FILE=/app/datasets/${DATASET_FILE:-wikipedia_articles_small.parquet}
+      - STATE_DIR=/state
       - OUTPUT_DIR=${OUTPUT_DIR:-/output}
       - PYTHONUNBUFFERED=1
     volumes:
       - ../output:/output
+      - state_client_1:/state
       - ../datasets:/app/datasets:ro
       - ~/.cache/kagglehub:/root/.cache/kagglehub:ro
     networks:
@@ -21,3 +22,6 @@ services:
 networks:
   wikipedia_network:
     external: true
+
+volumes:
+  state_client_1:

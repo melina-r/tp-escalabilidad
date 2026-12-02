@@ -65,11 +65,36 @@ def test_each_message_is_sent_with_a_single_sendall(sockets):
     counting = _CountingSocket(sender)
     batch = [[("name", f"Article {i}"), ("url", f"https://e/{i}")] for i in range(50)]
 
-    ext.send_msg(counting, ext.MsgType.ARTICLE_BATCH, batch)
+    ext.send_msg(counting, ext.MsgType.ARTICLE_BATCH, 7, batch)
     ext.send_msg(counting, ext.MsgType.RESULT_BATCH, [(1, ["a", "b"])] * 50)
     ext.send_msg(counting, ext.MsgType.ACK)
 
     assert counting.sendall_calls == 3
-    assert ext.recv_msg(receiver) == (ext.MsgType.ARTICLE_BATCH, batch)
+    assert ext.recv_msg(receiver) == (ext.MsgType.ARTICLE_BATCH, (7, batch))
     assert ext.recv_msg(receiver) == (ext.MsgType.RESULT_BATCH, [(1, ["a", "b"])] * 50)
     assert ext.recv_msg(receiver) == (ext.MsgType.ACK, None)
+
+
+def test_hello_ack_round_trip(sockets):
+    sender, receiver = sockets
+
+    ext.send_msg(sender, ext.MsgType.HELLO_ACK, "c1", 100)
+
+    assert ext.recv_msg(receiver) == (ext.MsgType.HELLO_ACK, ("c1", 100))
+
+
+def test_client_hello_returns_what_the_server_confirms(sockets):
+    client, server = sockets
+    # El servidor ya respondió: client_hello manda HELLO y lee el HELLO_ACK.
+    ext.send_msg(server, ext.MsgType.HELLO_ACK, "c1", 100)
+
+    assert ext.client_hello(client, "c1", 7, True) == ("c1", 100)
+    assert ext.recv_msg(server) == (ext.MsgType.HELLO, ("c1", 7, True))
+
+
+def test_client_hello_rejects_unexpected_reply(sockets):
+    client, server = sockets
+    ext.send_msg(server, ext.MsgType.ACK)
+
+    with pytest.raises(TypeError):
+        ext.client_hello(client, "c1")

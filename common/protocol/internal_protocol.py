@@ -24,6 +24,7 @@ class FieldType(Enum):
     BATCH_ID = 15
     EMITTER_ID = 16
     EMITTED_COUNT = 17
+    STAGE = 18
 
     def to_bytes(self):
         return self.value.to_bytes(TYPE_SIZE, "big")

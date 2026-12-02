@@ -52,13 +52,17 @@ class EofResult(PartialResult):
     procesaron este EOF. Se usa para hacer circular el EOF como token por la
     cola de entrada compartida (ver common/utils/eof_token.py). Un EOF recién
     emitido hacia la etapa siguiente siempre sale con `seen` vacío.
+
+    `stage` nombra la etapa emisora: los `emitter_id` se repiten entre etapas
+    (year_filter_0, join_0...), así que el gateway cuenta (stage, emitter_id).
     """
 
-    def __init__(self, client, seen=(), emitter_id=-1, emitted=None):
+    def __init__(self, client, seen=(), emitter_id=-1, emitted=None, stage=None):
         super().__init__(client)
         self.seen = set(seen)
         self.emitter_id = emitter_id
         self.emitted = emitted
+        self.stage = stage
 
     def to_tlv(self):
         fields = [(FieldType.CLIENT_ID, self.client)]
@@ -66,6 +70,8 @@ class EofResult(PartialResult):
             fields.append((FieldType.EMITTER_ID, self.emitter_id))
         if self.emitted is not None:
             fields.append((FieldType.EMITTED_COUNT, self.emitted))
+        if self.stage is not None:
+            fields.append((FieldType.STAGE, self.stage))
         fields.extend([(FieldType.REPLICA_ID, replica_id) for replica_id in self.seen])
         return serialize_result(TypeResult.EOF, fields)
 
@@ -74,7 +80,7 @@ class EofResult(PartialResult):
         fields = deserialize_result(data, TypeResult.EOF)
         values = dict(fields)
         seen = [value for field_type, value in fields if field_type == FieldType.REPLICA_ID]
-        return EofResult(values[FieldType.CLIENT_ID], seen, values.get(FieldType.EMITTER_ID, -1), values.get(FieldType.EMITTED_COUNT))
+        return EofResult(values[FieldType.CLIENT_ID], seen, values.get(FieldType.EMITTER_ID, -1), values.get(FieldType.EMITTED_COUNT), values.get(FieldType.STAGE))
 
 
 class BatchResult(PartialResult):
