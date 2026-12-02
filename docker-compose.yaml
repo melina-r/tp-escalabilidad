@@ -42,6 +42,7 @@ services:
     build:
       context: .
       dockerfile: workers/year_filter/Dockerfile
+    container_name: year_filter_0
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=articles_queue
@@ -65,6 +66,7 @@ services:
     build:
       context: .
       dockerfile: workers/year_filter/Dockerfile
+    container_name: year_filter_1
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=articles_queue
@@ -88,6 +90,7 @@ services:
     build:
       context: .
       dockerfile: workers/year_filter/Dockerfile
+    container_name: year_filter_2
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=articles_queue
@@ -111,6 +114,7 @@ services:
     build:
       context: .
       dockerfile: workers/year_filter/Dockerfile
+    container_name: year_filter_3
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=articles_queue
@@ -134,6 +138,7 @@ services:
     build:
       context: .
       dockerfile: workers/word_cleaner/Dockerfile
+    container_name: word_cleaner_0
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=cleaner_input_queue
@@ -157,6 +162,7 @@ services:
     build:
       context: .
       dockerfile: workers/word_cleaner/Dockerfile
+    container_name: word_cleaner_1
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=cleaner_input_queue
@@ -180,6 +186,7 @@ services:
     build:
       context: .
       dockerfile: workers/word_cleaner/Dockerfile
+    container_name: word_cleaner_2
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=cleaner_input_queue
@@ -203,6 +210,7 @@ services:
     build:
       context: .
       dockerfile: workers/word_cleaner/Dockerfile
+    container_name: word_cleaner_3
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=cleaner_input_queue
@@ -226,6 +234,7 @@ services:
     build:
       context: .
       dockerfile: workers/word_counter/Dockerfile
+    container_name: word_counter_0
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=words_queue
@@ -250,6 +259,7 @@ services:
     build:
       context: .
       dockerfile: workers/word_counter/Dockerfile
+    container_name: word_counter_1
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=words_queue
@@ -274,6 +284,7 @@ services:
     build:
       context: .
       dockerfile: workers/article_word_counter/Dockerfile
+    container_name: article_word_counter_0
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=article_words_queue
@@ -298,6 +309,7 @@ services:
     build:
       context: .
       dockerfile: workers/article_word_counter/Dockerfile
+    container_name: article_word_counter_1
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_QUEUE=article_words_queue
@@ -322,6 +334,7 @@ services:
     build:
       context: .
       dockerfile: workers/count_aggregation/Dockerfile
+    container_name: count_aggregation_0
     environment:
       - MOM_HOST=rabbitmq
       - ID=0
@@ -345,6 +358,7 @@ services:
     build:
       context: .
       dockerfile: workers/count_aggregation/Dockerfile
+    container_name: count_aggregation_1
     environment:
       - MOM_HOST=rabbitmq
       - ID=1
@@ -368,6 +382,7 @@ services:
     build:
       context: .
       dockerfile: workers/mean_aggregation/Dockerfile
+    container_name: mean_aggregation_0
     environment:
       - MOM_HOST=rabbitmq
       - ID=0
@@ -389,6 +404,7 @@ services:
     build:
       context: .
       dockerfile: workers/mean_aggregation/Dockerfile
+    container_name: mean_aggregation_1
     environment:
       - MOM_HOST=rabbitmq
       - ID=1
@@ -397,7 +413,6 @@ services:
       - AGGREGATION_PREFIX=mean_aggregation
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
     volumes:
       - state_mean_aggregation_1:/state
     depends_on:
@@ -410,6 +425,7 @@ services:
     build:
       context: .
       dockerfile: workers/join/Dockerfile
+    container_name: join_0
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_EXCHANGE=join
@@ -418,7 +434,6 @@ services:
       - UPSTREAM_AMOUNT=2
       - HEARTBEAT_PORT=9500
       - ID=0
-      - STATE_DIR=/state
     volumes:
       - state_join_0:/state
     depends_on:
@@ -431,6 +446,7 @@ services:
     build:
       context: .
       dockerfile: workers/join/Dockerfile
+    container_name: join_1
     environment:
       - MOM_HOST=rabbitmq
       - INPUT_EXCHANGE=join
@@ -439,7 +455,6 @@ services:
       - UPSTREAM_AMOUNT=2
       - HEARTBEAT_PORT=9500
       - ID=1
-      - STATE_DIR=/state
     volumes:
       - state_join_1:/state
     depends_on:
@@ -452,6 +467,7 @@ services:
     build:
       context: .
       dockerfile: monitor/Dockerfile
+    container_name: monitor
     environment:
       - MONITORED_NODES=gateway,year_filter_0,year_filter_1,year_filter_2,year_filter_3,word_cleaner_0,word_cleaner_1,word_cleaner_2,word_cleaner_3,word_counter_0,word_counter_1,article_word_counter_0,article_word_counter_1,count_aggregation_0,count_aggregation_1,mean_aggregation_0,mean_aggregation_1,join_0,join_1
       - HEARTBEAT_PORT=9500

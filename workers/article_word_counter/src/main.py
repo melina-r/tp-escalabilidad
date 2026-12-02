@@ -21,6 +21,7 @@ class ArticleWordCounter:
     def __init__(self, output_queue=None, input_queue=None):
         self.input_queue = input_queue or middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
         self.eof_barrier = EofTokenBarrier(ID, ARTICLE_WORD_COUNTER_AMOUNT, WORD_CLEANER_AMOUNT, self.input_queue)
+        self._emitted = {}
         if output_queue is not None:
             self.data_output_exchange = [output_queue]
         else:
@@ -36,7 +37,8 @@ class ArticleWordCounter:
 
     def _process_eof(self, client_id):
         target = crc32(client_id.encode("utf-8")) % AGGREGATION_AMOUNT
-        eof = partial_results.EofResult(client_id, emitter_id=ID).to_tlv()
+        counts = self._emitted.pop(client_id, {})
+        eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=counts.get(target, 0)).to_tlv()
         self.data_output_exchange[target].send(eof)           # EOF SOLO a su réplica
 
 
@@ -45,7 +47,7 @@ class ArticleWordCounter:
             result = partial_results.from_bytes(body)
         except ValueError as e:
             logging.error(f"Error parsing message: {e}")
-            nack()
+            ack()
             return
 
         if isinstance(result, partial_results.EofResult):
@@ -63,12 +65,14 @@ class ArticleWordCounter:
             if records:
                 target = crc32(result.client.encode("utf-8")) % AGGREGATION_AMOUNT
                 self.data_output_exchange[target].send(
-                    partial_results.BatchResult(result.client, records, f"{result.batch_id}.{target}").to_tlv()
+                    partial_results.BatchResult(result.client, records, f"{result.batch_id}.{target}", emitter_id=ID).to_tlv()
                 )
+                counts = self._emitted.setdefault(result.client, {})
+                counts[target] = counts.get(target, 0) + 1
 
         else:
             logging.error(f"Unknown message type: {type(result)}")
-            nack()
+            ack()
             return
 
         ack()

@@ -5,6 +5,7 @@ import subprocess
 import logging
 import time
 import threading
+import signal
 
 PING_TIMEOUT = float(os.getenv("PING_TIMEOUT", "0.5"))
 HEARTBEAT_PORT = int(os.getenv("HEARTBEAT_PORT", "9500"))
@@ -28,25 +29,14 @@ def ping(host):
     finally:
         sock.close()
 
-def resolve_container(service):
-    """Nombre del container Docker para un servicio de compose."""
-    out = subprocess.run(
-        ["docker", "ps", "-a", "--filter", f"label=com.docker.compose.service={service}", "--format", "{{.Names}}"],
-        capture_output=True,
-        text=True,
-        check=False
-    )
-    names = out.stdout.split() 
-    return names[0] if names else None
+_shutdown = threading.Event()
+def handle_sigterm(signum, frame):
+    logging.info("[MONITOR] Señal SIGTERM recibida, terminando...")
+    _shutdown.set()
 
 def restart(service):
-    name = resolve_container(service)
-    if not name:
-        logging.error(f"[MONITOR] No se encontró container para {service}")
-        return
-    
-    logging.info(f"[MONITOR] Reiniciando {service} ({name})")
-    result = subprocess.run(["docker", "start", name], check=False, capture_output=True)
+    logging.info(f"[MONITOR] Reiniciando {service}")
+    result = subprocess.run(["docker", "start", service], check=False, capture_output=True)
     if result.returncode == 0:
         logging.info(f"[MONITOR] {service} reiniciado correctamente")
     else:
@@ -54,16 +44,18 @@ def restart(service):
 
 def watch_nodes():
     misses = {n: 0 for n in MONITORED_NODES}
-    while True:
+    while not _shutdown.is_set():
         now = time.time()
         for node in MONITORED_NODES:
-            if now < _grace_until.get(node, 0):
+            with _lock:
+                in_grace = now < _grace_until.get(node, 0)
+            if in_grace:
                 continue
             if ping(node):
-                if node in _dead:
-                    logging.info(f"[MONITOR] {node} responde nuevamente")
+                with _lock:
+                    was_dead = node in _dead
                     _dead.discard(node)
-                if misses[node]:
+                if was_dead or misses[node]:
                     logging.info(f"[MONITOR] {node} responde nuevamente")
                 misses[node] = 0
             else:
@@ -72,7 +64,7 @@ def watch_nodes():
                 if misses[node] == MAX_MISSES:
                     declare_dead(node)
                     misses[node] = 0
-        time.sleep(PING_INTERVAL)
+        _shutdown.wait(PING_INTERVAL)
 
 _lock = threading.Lock()
 _grace_until = {}
@@ -81,6 +73,8 @@ _dead = set()
 def declare_dead(node):
     """Reinicia el nodo si no está dentro del grace period. Lo llaman el watch loop
     (por misses) y el listener (por REPORTs)."""
+    if _shutdown.is_set():
+        return
     with _lock:
         if time.time() < _grace_until.get(node, 0):
             return
@@ -93,7 +87,7 @@ def listen_reports():
     """Escucha REPORTs de los nodos y marca como alive si llegan."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", REPORT_PORT))
-    while True:
+    while not _shutdown.is_set():
         data, addr = sock.recvfrom(1024)
         try:
             node = data.decode().split()[1]
@@ -102,13 +96,15 @@ def listen_reports():
             continue
         if node not in MONITORED_NODES:
             continue
-        if not ping(node) and not ping(node):
+        if not ping(node):
             declare_dead(node)
 
 def main():
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s | %(levelname)-8s | %(message)s")
     logging.info(f"[MONITOR] Vigilando {len(MONITORED_NODES)} nodos: {MONITORED_NODES}")
+    signal.signal(signal.SIGTERM, handle_sigterm)
+    signal.signal(signal.SIGINT, handle_sigterm)
     threading.Thread(target=listen_reports, daemon=True).start()
     time.sleep(STARTUP_GRACE) # Esperar a que los nodos arranquen
     watch_nodes()                                    # bloquea para siempre

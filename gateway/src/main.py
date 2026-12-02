@@ -1,5 +1,4 @@
 import logging
-import multiprocessing
 import os
 import shutil
 import signal
@@ -7,6 +6,7 @@ import socket
 import threading
 import uuid
 from itertools import islice
+import multiprocessing
 from message_handler import MessageHandler
 
 from common.middleware import MessageMiddlewareQueueRabbitMQ
@@ -158,8 +158,14 @@ def handle_client_request(client_socket, client_id):
                 # Un mensaje del cliente = un batch del pipeline; el id sale del seq
                 # del cliente, así un reenvío tras una caída repite el mismo id.
                 seq, rows = body
-                articles = [handler.parse_article(fields) for fields in rows]
-                input_queue.send(BatchResult(client_id, articles, f"gateway/{seq}").to_tlv())
+                articles = []
+                for fields in rows:
+                    try:
+                        articles.append(handler.parse_article(fields))
+                    except ValueError as e:
+                        logging.error(f"Error parsing article, registro descartado: {e}")
+                if articles:
+                    input_queue.send(BatchResult(client_id, articles, f"gateway/{seq}").to_tlv())
                 with SEND_LOCK:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
                 continue

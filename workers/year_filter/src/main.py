@@ -34,19 +34,20 @@ class YearFilter:
         self.eof_barrier = EofTokenBarrier(
             ID, YEAR_FILTER_AMOUNT, UPSTREAM_AMOUNT, self.input_queue
         )
-       
+        self._emitted = {}
+           
     def _finish_client(self, client_id):
         """Esta réplica ya procesó todos los artículos del cliente: cerrar."""
-        eof = EofResult(client_id, emitter_id=ID, stage="year_filter").to_tlv()
-        self.output_queue.send(eof)
-        self.next_step_queue.send(eof)
+        counts = self._emitted.pop(client_id, {})
+        self.output_queue.send(EofResult(client_id, emitter_id=ID, emitted=counts.get("out", 0), stage="year_filter").to_tlv())
+        self.next_step_queue.send(EofResult(client_id, emitter_id=ID, emitted=counts.get("next", 0), stage="year_filter").to_tlv())
 
     def process_data_message(self, message, ack, nack):
         try:
             input_result = from_bytes(message)
         except ValueError as error:
             logging.error(f"Error al deserializar el mensaje: {error}")
-            nack()
+            ack()
             return
 
         if isinstance(input_result, EofResult):
@@ -61,7 +62,7 @@ class YearFilter:
                 "Unexpected result type in year filter: %s",
                 type(input_result).__name__,
             )
-            nack()
+            ack()
             return
 
         before2020, forwarded = [], []
@@ -79,9 +80,13 @@ class YearFilter:
                 before2020.append(Before2020En(article.client, article.url, article.date_modified))
             forwarded.append(article)
         if before2020:
-            self.output_queue.send(BatchResult(article.client, before2020, f"{input_result.batch_id}.0").to_tlv())
+            self.output_queue.send(BatchResult(input_result.client, before2020, f"{input_result.batch_id}.0", emitter_id=ID).to_tlv())
+            self._emitted.setdefault(input_result.client, {}).setdefault("out", 0)
+            self._emitted[input_result.client]["out"] += 1
         if forwarded:
-            self.next_step_queue.send(BatchResult(article.client, forwarded, f"{input_result.batch_id}.1").to_tlv())
+            self.next_step_queue.send(BatchResult(input_result.client, forwarded, f"{input_result.batch_id}.1", emitter_id=ID).to_tlv())
+            self._emitted.setdefault(input_result.client, {}).setdefault("next", 0)
+            self._emitted[input_result.client]["next"] += 1
         ack()
 
     def handle_sigterm(self, signum, frame):

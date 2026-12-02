@@ -35,6 +35,7 @@ def build_year_filter():
     year_filter.next_step_queue = FakeQueue()
     year_filter.input_queue = FakeQueue()
     year_filter.eof_barrier = EofTokenBarrier(0, 1, 1, year_filter.input_queue)
+    year_filter._emitted = {}
     return year_filter
 
 
@@ -234,8 +235,8 @@ def test_invalid_message_is_handled_without_raising():
 
     assert year_filter.output_queue.sent_objects == []  # type: ignore
     assert year_filter.next_step_queue.sent_objects == []  # type: ignore
-    assert not ack_handler.acked
-    assert ack_handler.nacked
+    assert ack_handler.acked
+    assert not ack_handler.nacked
 
 
 
