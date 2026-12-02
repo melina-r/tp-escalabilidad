@@ -46,6 +46,9 @@ class EofTokenBarrier:
             if state_dir else None
         )
         self._upstream_eofs_by_client = self._load_state() or {}
+        state = self._load_state()
+        self._pending = state.get("pending", {})
+        self._finished = state.get("finished", {})
 
     def _load_state(self):
         if not self.state_path or not os.path.exists(self.state_path):
@@ -60,8 +63,9 @@ class EofTokenBarrier:
         if not self.state_path:
             return
         os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
-        if self._upstream_eofs_by_client:
-            atomic_write(self.state_path, pickle.dumps(self._upstream_eofs_by_client))
+        data = {"pending": self._pending, "finished": self._finished}
+        if data["pending"] or data["finished"]:
+            atomic_write(self.state_path, pickle.dumps(data))
         elif os.path.exists(self.state_path):
             os.remove(self.state_path)
 
@@ -72,16 +76,29 @@ class EofTokenBarrier:
         `on_client_finished(client_id)` debe flushear y emitir el EOF propio
         (con `seen` vacío) hacia la etapa siguiente.
         """
-        if self.replica_id not in eof.seen:
+        first_sight = self.replica_id not in eof.seen
+        if first_sight:
             eof.seen.add(self.replica_id)
-            emitters = self._upstream_eofs_by_client.setdefault(eof.client, set())
+        finished = eof.client in self._finished
+        if first_sight and not finished:
+            emitters = self._pending.setdefault(eof.client, set())
             if eof.emitter_id not in emitters:
                 emitters.add(eof.emitter_id)
                 self._save_state()
             if len(emitters) >= self.upstream_amount:
-                self._upstream_eofs_by_client.pop(eof.client, None)
-                self._save_state()
                 on_client_finished(eof.client)
 
-        if len(eof.seen) < self.replica_amount:
-            self.input_queue.send(eof.to_tlv())
+                self._pending.pop(eof.client, None)
+                self._finished[eof.client] = set()
+                finished = True
+                
+        if len(eof.seen) >= self.replica_amount:
+            if finished:
+                completed = self._finished[eof.client]
+                completed.add(self.replica_id)
+                if len(completed) >= self.replica_amount:
+                    self._finished.pop(eof.client, None)
+                self._save_state()
+            return
+
+        self.input_queue.send(eof.to_tlv())
