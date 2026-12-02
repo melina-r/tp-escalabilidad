@@ -31,27 +31,36 @@ class MeanState:
     acá: la emisión final los relee del log.
     """
 
-    def __init__(self, sum_=0, n=0, eof_emitters=()):
+    def __init__(self, sum_=0, n=0, eof_emitters=(), expected=None, received=None):
         self.sum = sum_
         self.n = n
         self.eof_emitters = set(eof_emitters)
+        self.expected = expected or {}
+        self.received = received or {}
 
     def apply(self, payload: bytes) -> None:
         """Aplica un mensaje crudo del log (BatchResult o EofResult en TLV)."""
         result = partial_results.from_bytes(payload)
         if isinstance(result, partial_results.BatchResult):
-            for item in result.results:
-                if item.year <= 2020:
-                    self.sum += item.word_count
-                    self.n += 1
-        elif isinstance(result, partial_results.EofResult):
+            self.eof_emitters.add(result.emitter_id)
+            if result.emmited is not None:
+                self.expected[result.emitter_id] = result.emmited
+            return
+        self.received[result.emitter_id] = result.received.get(result.emitter_id, 0) + 1
+        for item in result.results:
+            if item.year <= 2020:
+                self.sum += item.word_count
+                self.n += 1
+        if isinstance(result, partial_results.EofResult):
             self.eof_emitters.add(result.emitter_id)
 
     def __str__(self):
         return f"sum={self.sum} n={self.n} eofs={sorted(self.eof_emitters)}"
 
-    def is_complete(self, upstream_amount: int) -> bool:
-        return len(self.eof_emitters) >= upstream_amount
+    def is_complete(self, upstream_amount):
+        if len(self.eof_emitters) < upstream_amount:
+            return False
+        return all(self.received.get(e, 0) >= n for e, n in self.expected.items())
 
     def to_bytes(self) -> bytes:
         emitters = sorted(self.eof_emitters)

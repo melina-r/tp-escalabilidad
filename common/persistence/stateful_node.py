@@ -161,7 +161,7 @@ class StatefulNode:
             store.checkpoint(state)
             self.pending[result.client] = 0
 
-        if isinstance(result, partial_results.EofResult) and state.is_complete(self.upstream_amount):
+        if state.is_complete(self.upstream_amount):
             self._finish_client(result.client)
 
         ack()
