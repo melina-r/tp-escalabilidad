@@ -40,6 +40,11 @@ cd client
 docker compose up --build -d
 ```
 
+El cliente y el gateway guardan su estado en volúmenes. Si el cliente se cae,
+`docker start client_1` retoma la corrida. Si se elimina RabbitMQ con una corrida
+a medias, sus mensajes se pierden y no se puede retomar: hay que borrar los
+volúmenes de ambos compose con `docker compose down -v`.
+
 ## Como ejecutar los tests
 
 ```bash

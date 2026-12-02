@@ -151,6 +151,25 @@ def test_barrier_does_not_double_count_emitter_seen_before_crash(tmp_path):
     assert finished == ["client_1"]
 
 
+def test_crash_while_emitting_keeps_upstream_eofs(tmp_path):
+    from common.protocol.partial_results import EofResult
+
+    def crash(client_id):
+        raise RuntimeError("caída al emitir")
+
+    def barrier():
+        return EofTokenBarrier(0, 1, 2, None, state_dir=str(tmp_path))
+
+    first = barrier()
+    first.on_token(EofResult("c1", emitter_id=0), crash)
+    with pytest.raises(RuntimeError):
+        first.on_token(EofResult("c1", emitter_id=1), crash)
+
+    finished = []
+    barrier().on_token(EofResult("c1", emitter_id=1), finished.append)  # redelivery
+    assert finished == ["c1"]
+
+
 def test_state_file_is_removed_once_no_client_is_pending(tmp_path):
     """Criterio de cleanup: el archivo de estado se borra al no quedar clientes."""
     barrier = EofTokenBarrier(0, 1, 1, FakeQueue(), state_dir=str(tmp_path))

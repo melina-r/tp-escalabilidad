@@ -88,8 +88,8 @@ def test_client_hello_returns_what_the_server_confirms(sockets):
     # El servidor ya respondió: client_hello manda HELLO y lee el HELLO_ACK.
     ext.send_msg(server, ext.MsgType.HELLO_ACK, "c1", 100)
 
-    assert ext.client_hello(client, "c1") == ("c1", 100)
-    assert ext.recv_msg(server) == (ext.MsgType.HELLO, "c1")
+    assert ext.client_hello(client, "c1", 7, True) == ("c1", 100)
+    assert ext.recv_msg(server) == (ext.MsgType.HELLO, ("c1", 7, True))
 
 
 def test_client_hello_rejects_unexpected_reply(sockets):

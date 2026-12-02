@@ -79,9 +79,11 @@ class EofTokenBarrier:
                 emitters.add(eof.emitter_id)
                 self._save_state()
             if len(emitters) >= self.upstream_amount:
+                # Emitir antes de olvidar: una caída en el medio repite el EOF (los
+                # consumidores lo deduplican); al revés lo perdería.
+                on_client_finished(eof.client)
                 self._upstream_eofs_by_client.pop(eof.client, None)
                 self._save_state()
-                on_client_finished(eof.client)
 
         if len(eof.seen) < self.replica_amount:
             self.input_queue.send(eof.to_tlv())

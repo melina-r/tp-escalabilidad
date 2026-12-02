@@ -6,6 +6,7 @@ import signal
 import socket
 import threading
 import uuid
+from itertools import islice
 from message_handler import MessageHandler
 
 from common.middleware import MessageMiddlewareQueueRabbitMQ
@@ -29,7 +30,8 @@ HANDSHAKE_TIMEOUT = float(os.environ.get("HANDSHAKE_TIMEOUT", 5))
 WORKER_POOL_SIZE = int(os.environ.get("WORKER_POOL_SIZE", str(os.cpu_count() or 4)))
 STATE_DIR = os.environ.get("STATE_DIR", "/state")
 SEND_LOCK = multiprocessing.Lock()
-CLIENTS_LOCK = threading.Lock()
+SESSIONS_LOCK = threading.Lock()
+EOF_PREFIX = "eof/"
 
 
 class _NoState:
@@ -47,9 +49,9 @@ class _NoState:
 
 
 class ClientState:
-    """Lo ya entregado a un cliente, en disco (STATE_DIR/<client_id>): ids de
-    batches y de EOFs (etapa, emisor). Que exista la carpeta significa
-    "cliente conocido con sesión sin terminar"."""
+    """Outbox de un cliente, en disco (STATE_DIR/<client_id>): los RESULT_BATCH ya
+    codificados, en el orden en que se le mandan, y los EOFs (etapa, emisor).
+    Que exista la carpeta significa "cliente conocido que no confirmó el final"."""
 
     def __init__(self, client_id):
         self.dir = os.path.join(STATE_DIR, client_id)
@@ -57,34 +59,52 @@ class ClientState:
         fsync_dir(STATE_DIR)
         self.store = StateStore(self.dir)
         self.store.recover(_NoState())
-        self.eofs = {i for i, _ in self.store.iter_log() if i.startswith("eof/")}
+        self.eofs = set()
+        self.results = 0
+        for record_id, _ in self.store.iter_log():
+            self._count(record_id)
+        self.dropped = False
+        # Protege lo de arriba y despierta al emisor de la sesión.
+        self.cond = threading.Condition()
 
-    def has_batch(self, batch_id):
-        return self.store.is_processed(batch_id)
+    def _count(self, record_id):
+        if record_id.startswith(EOF_PREFIX):
+            self.eofs.add(record_id)
+        else:
+            self.results += 1
 
-    def add_batch(self, batch_id):
-        self.store.log(batch_id, b"")
+    def _log(self, record_id, payload):
+        with self.cond:
+            if self.dropped or self.store.is_processed(record_id):
+                return
+            self.store.log(record_id, payload)
+            self._count(record_id)
+            self.cond.notify_all()
+
+    def add_batch(self, batch_id, payload):
+        self._log(batch_id, payload)
 
     def add_eof(self, stage, emitter_id):
-        eof_id = f"eof/{stage}/{emitter_id}"
-        if eof_id not in self.eofs:
-            self.store.log(eof_id, b"")
-            self.eofs.add(eof_id)
+        self._log(f"{EOF_PREFIX}{stage}/{emitter_id}", b"")
+
+    def records(self):
+        return self.results + len(self.eofs)
 
     def complete(self):
         return len(self.eofs) >= QUERY_COUNT
 
     def drop(self):
-        self.store.close()
-        shutil.rmtree(self.dir, ignore_errors=True)
-        fsync_dir(STATE_DIR)
+        with self.cond:
+            self.dropped = True
+            self.store.close()
+            shutil.rmtree(self.dir, ignore_errors=True)
+            fsync_dir(STATE_DIR)
 
 
 def _clients(seen, client_id):
-    with CLIENTS_LOCK:
-        if client_id not in seen:
-            seen[client_id] = ClientState(client_id)
-        return seen[client_id]
+    if client_id not in seen:
+        seen[client_id] = ClientState(client_id)
+    return seen[client_id]
 
 
 def recover_clients():
@@ -105,16 +125,15 @@ def _shutdown_socket(sock):
 
 
 def handshake(client_socket):
-    """HELLO(client_id) -> HELLO_ACK(client_id, BATCH_SIZE). Devuelve el client_id.
+    """Lee HELLO y devuelve (client_id, received, done). El HELLO_ACK lo manda
+    open_session, cuando el efecto del HELLO ya es durable.
     shortcut: bloquea el accept loop hasta HANDSHAKE_TIMEOUT por conexión."""
     client_socket.settimeout(HANDSHAKE_TIMEOUT)
-    msg_type, client_id = ext.recv_msg(client_socket)
+    msg_type, body = ext.recv_msg(client_socket)
     if msg_type != ext.MsgType.HELLO:
         raise ValueError(f"Expected HELLO, got message type {msg_type}")
-    client_id = str(uuid.UUID(client_id))
-    ext.send_msg(client_socket, ext.MsgType.HELLO_ACK, client_id, BATCH_SIZE)
-    client_socket.settimeout(None)
-    return client_id
+    client_id, received, done = body
+    return str(uuid.UUID(client_id)), received, done
 
 
 def handle_client_request(client_socket, client_id):
@@ -153,106 +172,169 @@ def handle_client_request(client_socket, client_id):
 
             raise ValueError(f"Unexpected client message type: {msg_type}")
     except (OSError, EOFError):
+        _shutdown_socket(client_socket)
         if stop.is_set():
             logging.info("[GATEWAY] Request del cliente interrumpido por shutdown")
         else:
             logging.error("[GATEWAY] Conexión perdida durante request del cliente")
     except Exception:
         logging.exception("[GATEWAY] Error procesando request del cliente")
+        # close() no alcanza: el padre tiene otro descriptor del mismo socket y
+        # el cliente quedaría esperando el ACK. Con shutdown se entera y reconecta.
+        _shutdown_socket(client_socket)
     finally:
         if input_queue is not None:
             input_queue.close()
         client_socket.close()
         logging.info("[GATEWAY] Finalizó handle_client_request")
 
-def _drop_session(sessions, seen, client_id, finished=False):
-    """Cierra el socket de la sesión. Con finished=True también borra el ClientState:
-    una conexión caída conserva el estado, el cliente va a volver."""
-    session = sessions.pop(client_id, None)
-    if finished:
+
+def _close_session(sessions, seen, client_id):
+    """Corta la sesión anterior del cliente; su hilo emisor cierra el socket."""
+    with SESSIONS_LOCK:
+        session = sessions.pop(client_id, None)
+    if session is None:
+        return
+    logging.warning(f"[GATEWAY] Client {client_id} reconectó, cerrando sesión previa")
+    client = seen[client_id]
+    with client.cond:
+        session["closed"] = True
+        client.cond.notify_all()
+    _shutdown_socket(session["socket"])
+
+
+def open_session(client_socket, sessions, seen):
+    """HELLO -> HELLO_ACK. Devuelve el client_id, o None si el cliente sólo venía a
+    confirmar que terminó (done=True): se borra su estado antes de responder, así
+    el HELLO_ACK le asegura que ya no hace falta volver."""
+    client_id, received, done = handshake(client_socket)
+    _close_session(sessions, seen, client_id)
+    if done:
         client = seen.pop(client_id, None)
         if client is not None:
             client.drop()
-    if session is not None:
-        try:
-            session["socket"].close()
-        except Exception:
-            logging.exception("[GATEWAY] Error cerrando socket de sesión")
-
-
-def _finish_session(sessions, seen, client_id):
-    with SEND_LOCK:
-        ext.send_msg(sessions[client_id]["socket"], ext.MsgType.END_OF_RECORDS)
-    _drop_session(sessions, seen, client_id, finished=True)
-
-
-def consume_result(message, ack, nack, sessions, seen):
-    """Un mensaje de results_queue -> un único RESULT_BATCH hacia el cliente.
-
-
-    seen[client] = ClientState en disco con batches ya enviados y emisores de EOF ya
-    contados. Una redelivery (batch o EOF repetido, también tras reiniciar el
-    gateway) se ackea y descarta: sin esto un EOF duplicado haría terminar al
-    cliente antes de tiempo. El batch se registra (fsync) después de enviarlo y
-    antes de ackear."""
-    client_id = None
-    try:
-        client_id = partial_results.PartialResult.extract_client_id(message)
-        session = sessions.get(client_id)
-        if session is None:
-            ack()
-            return
-
-        result = partial_results.from_bytes(message)
+    else:
         client = _clients(seen, client_id)
-
-        if isinstance(result, partial_results.EofResult):
-            # Los emitter_id se repiten entre etapas: se cuenta (etapa, emisor).
-            client.add_eof(result.stage, result.emitter_id)
-            logging.info(
-                f"[GATEWAY] Received EOF from {result.stage}/{result.emitter_id}. "
-                f"EOFs: {len(client.eofs)}/{QUERY_COUNT}"
+        if received > client.results:
+            raise ValueError(
+                f"Client {client_id} tiene {received} batches y el gateway {client.results}"
             )
-            ack()
-            if client.complete():
-                _finish_session(sessions, seen, client_id)
-            return
 
-        batch_id = getattr(result, "batch_id", None)
-        if batch_id is not None and client.has_batch(batch_id):
-            ack()
-            return
+    ext.send_msg(client_socket, ext.MsgType.HELLO_ACK, client_id, BATCH_SIZE)
+    if done:
+        logging.info(f"[GATEWAY] Client {client_id} terminado")
+        client_socket.close()
+        return None
 
-        results = [
-            (query_id, fields)
-            for query_id, fields, _ in session["handler"].process_pipeline_messages(message)
-        ]
-        if results:
-            with SEND_LOCK:
-                ext.send_msg(session["socket"], ext.MsgType.RESULT_BATCH, results)
-        if batch_id is not None:
-            client.add_batch(batch_id)
-        ack()
+    client_socket.settimeout(None)
+    session = {"socket": client_socket, "closed": False}
+    with SESSIONS_LOCK:
+        sessions[client_id] = session
+    threading.Thread(
+        target=send_results,
+        args=(session, client, received, sessions, client_id),
+        daemon=True,
+    ).start()
+    return client_id
+
+
+def send_results(session, client, received, sessions, client_id):
+    """Hilo emisor de una sesión: manda el outbox salteando los primeros `received`
+    batches (los que el cliente ya tiene) y, cuando está completo, END_OF_RECORDS.
+    Replay y resultados nuevos son el mismo camino."""
+    sock = session["socket"]
+    offset = consumed = 0
+    try:
+        while True:
+            with client.cond:
+                client.cond.wait_for(
+                    lambda: session["closed"]
+                    or client.records() > consumed
+                    or client.complete()
+                )
+                if session["closed"]:
+                    return
+                records, end = client.records(), client.store.log_size()
+                complete = client.complete()
+            # islice: no leer más allá de lo durable, puede haber un append en curso.
+            for record_id, payload in islice(client.store.iter_log(offset), records - consumed):
+                if record_id.startswith(EOF_PREFIX):
+                    continue
+                if received > 0:
+                    received -= 1
+                    continue
+                with SEND_LOCK:
+                    sock.sendall(payload)
+            consumed, offset = records, end
+            if complete:
+                with SEND_LOCK:
+                    ext.send_msg(sock, ext.MsgType.END_OF_RECORDS)
+                return
     except OSError:
-        _drop_session(sessions, seen, client_id)
-        logging.error("[GATEWAY] Conexión perdida enviando respuesta")
-        ack()
+        logging.error("[GATEWAY] Conexión perdida enviando resultados")
     except Exception:
-        logging.exception("[GATEWAY] Error procesando resultado de pipeline")
-        nack()
+        logging.exception("[GATEWAY] Error enviando resultados")
+        _shutdown_socket(sock)
+    finally:
+        with SESSIONS_LOCK:
+            if sessions.get(client_id) is session:
+                del sessions[client_id]
+        sock.close()
 
 
-def handle_client_response(output_queue, sessions, seen):
+def consume_result(message, ack, seen):
+    """Un mensaje de results_queue -> un registro durable en el outbox -> ack.
+
+    No depende de que el cliente esté conectado. Los duplicados se ackean y
+    descartan; también los mensajes inválidos (con nack volverían para siempre) y
+    los de clientes sin estado (ya confirmaron el final). Un error de disco no se
+    atrapa: el proceso muere sin ackear."""
+    try:
+        result = partial_results.from_bytes(message)
+        if isinstance(result, partial_results.EofResult):
+            payload = None
+        else:
+            batch_id = getattr(result, "batch_id", None)
+            if batch_id is None or batch_id.startswith(EOF_PREFIX):
+                raise ValueError("resultado sin ID deduplicable")
+            rows = MessageHandler(result.client).process_pipeline_messages(message)
+            payload = bytes(ext.encode_msg(
+                ext.MsgType.RESULT_BATCH, [(query_id, fields) for query_id, fields, _ in rows]
+            ))
+    except (ValueError, KeyError) as e:
+        logging.error(f"[GATEWAY] Resultado inválido, se descarta: {e}")
+        ack()
+        return
+
+    client = seen.get(result.client)
+    if client is None:
+        pass
+    elif payload is None:
+        # Los emitter_id se repiten entre etapas: se cuenta (etapa, emisor).
+        client.add_eof(result.stage, result.emitter_id)
+        logging.info(
+            f"[GATEWAY] Received EOF from {result.stage}/{result.emitter_id}. "
+            f"EOFs: {len(client.eofs)}/{QUERY_COUNT}"
+        )
+    else:
+        client.add_batch(batch_id, payload)
+    ack()
+
+
+def handle_client_response(output_queue, seen):
     """ Multipexa por client_id, unico consumido de results_queue"""
     logging.info("[GATEWAY] Iniciando handle_client_response")
 
     try:
         output_queue.start_consuming(
-            lambda message, ack, nack: consume_result(message, ack, nack, sessions, seen)
+            lambda message, ack, nack: consume_result(message, ack, seen)
         )
         # Si la señal llegó mientras se creaba la cola, no hay que empezar a consumir.
     except Exception:
-        logging.exception("[GATEWAY] Error en el loop de consumo")
+        # Sin dispatcher el gateway no sirve, pero el heartbeat seguiría respondiendo:
+        # morir para que el monitor lo reinicie.
+        logging.exception("[GATEWAY] Error en el loop de consumo, terminando el proceso")
+        os._exit(1)
     finally:
         logging.info("[GATEWAY] Finalizó handle_client_response")
 
@@ -270,7 +352,7 @@ def main():
 
     pool = multiprocessing.Pool(processes=WORKER_POOL_SIZE)
     output_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
-    dispatcher = threading.Thread(target=handle_client_response, args=(output_queue, sessions, seen))
+    dispatcher = threading.Thread(target=handle_client_response, args=(output_queue, seen))
     dispatcher.start()
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
@@ -282,7 +364,7 @@ def main():
         def signal_handler(signum, frame):
             shutdown_event.set()
             _shutdown_socket(server_socket)
-            for session in sessions.values():
+            for session in list(sessions.values()):
                 _shutdown_socket(session["socket"])
 
         signal.signal(signal.SIGTERM, signal_handler)
@@ -298,28 +380,15 @@ def main():
 
                 logging.info("[GATEWAY] Accepted connection from client")
                 try:
-                    client_id = handshake(client_socket)
+                    ext.enable_keepalive(client_socket)
+                    client_id = open_session(client_socket, sessions, seen)
                 except (OSError, EOFError, ValueError, KeyError):
                     logging.exception("[GATEWAY] Handshake fallido, cerrando conexión")
                     client_socket.close()
                     continue
-                previous = sessions.get(client_id)
-                if previous is not None:
-                    logging.warning(f"[GATEWAY] Client {client_id} reconectó, cerrando sesión previa")
-                    _shutdown_socket(previous["socket"])
-                sessions[client_id] = {
-                    "socket": client_socket,
-                    "handler": MessageHandler(client_id),
-                }
-                logging.info(f"[GATEWAY] Assigned client ID: {client_id}")
-                # Cliente conocido (ClientState en disco) a quien el gateway cayó antes
-                # de mandarle el END_OF_RECORDS: se lo mandamos ahora.
-                if _clients(seen, client_id).complete():
-                    try:
-                        _finish_session(sessions, seen, client_id)
-                    except OSError:
-                        logging.exception("[GATEWAY] Error enviando END_OF_RECORDS pendiente")
+                if client_id is None:
                     continue
+                logging.info(f"[GATEWAY] Assigned client ID: {client_id}")
                 pool.apply_async(handle_client_request, (client_socket, client_id))
 
         except Exception as e:
@@ -330,7 +399,7 @@ def main():
             output_queue.stop_consuming()
             dispatcher.join()
             output_queue.close()
-            for session in sessions.values():
+            for session in list(sessions.values()):
                 session["socket"].close()
             heartbeat.stop()
         return 0
