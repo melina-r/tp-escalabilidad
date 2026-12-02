@@ -30,8 +30,10 @@ RESULT_LOG_EVERY = int(os.environ.get("RESULT_LOG_EVERY", 100))
 
 def derive_client_id():
     """uuid v5 (str) que identifica a este cliente. Tiene que ser determinístico:
-    tras una caída el cliente lo recalcula igual y el gateway lo reconoce."""
-
+    tras una caída el cliente lo recalcula igual y el gateway lo reconoce.
+    El name es CLIENT_NAME o, si no está, el hostname."""
+    name = os.environ.get("CLIENT_NAME", socket.gethostname())
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, name))
 
 
 class Client:

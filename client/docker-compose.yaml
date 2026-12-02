@@ -6,6 +6,7 @@ services:
     container_name: client_1
     environment:
       - CLIENT_ID=1
+      - CLIENT_NAME=client_1
       - SERVER_HOST=gateway
       - SERVER_PORT=8080
       - INPUT_FILE=/app/datasets/${DATASET_FILE:-wikipedia_articles_small.parquet}
