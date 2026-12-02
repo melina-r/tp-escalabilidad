@@ -46,7 +46,7 @@ class YearFilter:
             input_result = from_bytes(message)
         except ValueError as error:
             logging.error(f"Error al deserializar el mensaje: {error}")
-            nack()
+            ack()
             return
 
         if isinstance(input_result, EofResult):
@@ -61,7 +61,7 @@ class YearFilter:
                 "Unexpected result type in year filter: %s",
                 type(input_result).__name__,
             )
-            nack()
+            ack()
             return
 
         before2020, forwarded = [], []
@@ -79,9 +79,9 @@ class YearFilter:
                 before2020.append(Before2020En(article.client, article.url, article.date_modified))
             forwarded.append(article)
         if before2020:
-            self.output_queue.send(BatchResult(article.client, before2020, f"{input_result.batch_id}.0").to_tlv())
+            self.output_queue.send(BatchResult(input_result.client, before2020, f"{input_result.batch_id}.0").to_tlv())
         if forwarded:
-            self.next_step_queue.send(BatchResult(article.client, forwarded, f"{input_result.batch_id}.1").to_tlv())
+            self.next_step_queue.send(BatchResult(input_result.client, forwarded, f"{input_result.batch_id}.1").to_tlv())
         ack()
 
     def handle_sigterm(self, signum, frame):

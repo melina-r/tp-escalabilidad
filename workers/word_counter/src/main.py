@@ -47,7 +47,7 @@ class WordCounter:
             result = partial_results.from_bytes(body)
         except ValueError as e:
             logging.error(f"Error parsing message: {e}")
-            nack()
+            ack()
             return
 
         if isinstance(result, partial_results.EofResult):
@@ -71,7 +71,7 @@ class WordCounter:
                     partial_results.BatchResult(result.client, items, f"{result.batch_id}.{target}").to_tlv())
         else:
             logging.error(f"Unknown message type: {type(result)}")
-            nack()
+            ack()
             return
 
         ack()
