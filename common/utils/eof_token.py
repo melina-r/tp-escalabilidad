@@ -95,8 +95,8 @@ class EofTokenBarrier:
         if len(eof.seen) >= self.replica_amount:
             if finished:
                 completed = self._finished[eof.client]
-                completed.add(self.replica_id)
-                if len(completed) >= self.replica_amount:
+                completed.add(eof.emitter_id)
+                if len(completed) >= self.upstream_amount:
                     self._finished.pop(eof.client, None)
                 self._save_state()
             return
