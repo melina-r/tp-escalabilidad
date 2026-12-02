@@ -33,29 +33,14 @@ class WordCleaner:
         self.input_queue =  middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE) if input_queue is None else input_queue
         self.output_word_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_WORDS_QUEUE) if output_word_counter is None else output_word_counter
         self.output_article_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_ARTICLES_QUEUE) if output_article_counter is None else output_article_counter
-        self.batches = {}
         self.eof_barrier = EofTokenBarrier(ID, WORD_CLEANER_AMOUNT, UPSTREAM_AMOUNT, self.input_queue)
-
-    def _queue_results(self, result):
-        batch = self.batches.setdefault(result.client, [])
-        batch.append(result)
-        if len(batch) >= BATCH_SIZE:
-            self.flush(BatchResult(result.client, batch, f"{ID}.0"))
-
-    def flush(self, result):
-        batch = self.batches.get(result.client, [])
-        if batch:
-            payload = result.to_tlv()
-            self.output_word_counter.send(payload)
-            self.output_article_counter.send(payload)
-            self.batches[result.client] = []
 
     def process_data_message(self, body, ack, nack):
         try:
             result = partial_results.from_bytes(body)
         except ValueError as e:
             logging.error(f"Error parsing message: {e}")
-            nack()
+            ack()
             return
 
         if isinstance(result, partial_results.EofResult):
@@ -82,7 +67,7 @@ class WordCleaner:
                 self.output_article_counter.send(payload)
         else:
             logging.error(f"Unknown message type: {type(result)}")
-            nack()
+            ack()
             return
         ack()
 

@@ -45,7 +45,7 @@ class ArticleWordCounter:
             result = partial_results.from_bytes(body)
         except ValueError as e:
             logging.error(f"Error parsing message: {e}")
-            nack()
+            ack()
             return
 
         if isinstance(result, partial_results.EofResult):
@@ -68,7 +68,7 @@ class ArticleWordCounter:
 
         else:
             logging.error(f"Unknown message type: {type(result)}")
-            nack()
+            ack()
             return
 
         ack()

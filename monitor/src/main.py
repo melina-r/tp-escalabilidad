@@ -28,25 +28,9 @@ def ping(host):
     finally:
         sock.close()
 
-def resolve_container(service):
-    """Nombre del container Docker para un servicio de compose."""
-    out = subprocess.run(
-        ["docker", "ps", "-a", "--filter", f"label=com.docker.compose.service={service}", "--format", "{{.Names}}"],
-        capture_output=True,
-        text=True,
-        check=False
-    )
-    names = out.stdout.split() 
-    return names[0] if names else None
-
 def restart(service):
-    name = resolve_container(service)
-    if not name:
-        logging.error(f"[MONITOR] No se encontró container para {service}")
-        return
-    
-    logging.info(f"[MONITOR] Reiniciando {service} ({name})")
-    result = subprocess.run(["docker", "start", name], check=False, capture_output=True)
+    logging.info(f"[MONITOR] Reiniciando {service}")
+    result = subprocess.run(["docker", "start", service], check=False, capture_output=True)
     if result.returncode == 0:
         logging.info(f"[MONITOR] {service} reiniciado correctamente")
     else:
@@ -57,13 +41,15 @@ def watch_nodes():
     while True:
         now = time.time()
         for node in MONITORED_NODES:
-            if now < _grace_until.get(node, 0):
+            with _lock:
+                in_grace = now < _grace_until.get(node, 0)
+            if in_grace:
                 continue
             if ping(node):
-                if node in _dead:
-                    logging.info(f"[MONITOR] {node} responde nuevamente")
+                with _lock:
+                    was_dead = node in _dead
                     _dead.discard(node)
-                if misses[node]:
+                if was_dead or misses[node]:
                     logging.info(f"[MONITOR] {node} responde nuevamente")
                 misses[node] = 0
             else:
@@ -102,7 +88,7 @@ def listen_reports():
             continue
         if node not in MONITORED_NODES:
             continue
-        if not ping(node) and not ping(node):
+        if not ping(node):
             declare_dead(node)
 
 def main():

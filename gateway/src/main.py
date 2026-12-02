@@ -1,10 +1,10 @@
 import logging
-import multiprocessing
 import os
 import signal
 import socket
 import threading
 import uuid
+import multiprocessing
 from message_handler import MessageHandler
 
 from common.middleware import MessageMiddlewareQueueRabbitMQ
@@ -24,7 +24,7 @@ QUERY_COUNT = int(os.environ.get("QUERY_COUNT", YEAR_FILTER_AMOUNT + 2))
 BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 100))
 WORKER_POOL_SIZE = int(os.environ.get("WORKER_POOL_SIZE", str(os.cpu_count() or 4)))
 SEND_LOCK = multiprocessing.Lock()
-
+SESSIONS_LOCK = multiprocessing.Lock()
 
 def _shutdown_socket(sock):
     try:
@@ -54,7 +54,10 @@ def handle_client_request(client_socket, client_id):
             msg_type, body = ext.recv_msg(client_socket)
 
             if msg_type == ext.MsgType.ARTICLE:
-                batch.append(handler.parse_article(body))
+                try:
+                    batch.append(handler.parse_article(body))
+                except ValueError as e:
+                    logging.error(f"Error parsing article, registro descartado: {e}")
                 if len(batch) >= BATCH_SIZE:
                     input_queue.send(BatchResult(client_id, batch, f"gateway/{seq}").to_tlv())
                     seq += 1
@@ -74,10 +77,13 @@ def handle_client_request(client_socket, client_id):
 
             if msg_type == ext.MsgType.ARTICLE_BATCH:
                 for fields in body:                      # body = list[list[str]]
-                    batch.append(handler.parse_article(fields))
+                    try:
+                        batch.append(handler.parse_article(fields))
+                    except ValueError as e:
+                        logging.error(f"Error parsing article, registro descartado: {e}")
                     if len(batch) >= BATCH_SIZE:
                         input_queue.send(BatchResult(client_id, batch, f"gateway/{seq}").to_tlv())
-                        seq += 1   
+                        seq += 1
                         batch.clear()
                 with SEND_LOCK:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
@@ -98,8 +104,9 @@ def handle_client_request(client_socket, client_id):
         logging.info("[GATEWAY] Finalizó handle_client_request")
 
 def _drop_session(sessions, eof_counts, client_id):
-    session = sessions.pop(client_id, None)
-    eof_counts.pop(client_id, None)
+    with SESSIONS_LOCK:
+        session = sessions.pop(client_id, None)
+        eof_counts.pop(client_id, None)
     if session is not None:
         try:
             session["socket"].close()
@@ -116,7 +123,8 @@ def handle_client_response(output_queue, sessions):
         client_id = None
         try:
             client_id= partial_results.PartialResult.extract_client_id(message)
-            session = sessions.get(client_id)
+            with SESSIONS_LOCK:
+                session = sessions.get(client_id)
             if session is None:
                 ack()
                 return
@@ -151,7 +159,7 @@ def handle_client_response(output_queue, sessions):
             ack()
         except Exception:
             logging.exception("[GATEWAY] Error procesando resultado de pipeline")
-            nack()
+            ack()
 
     try:
         output_queue.start_consuming(consume_result)
@@ -186,8 +194,10 @@ def main():
         def signal_handler(signum, frame):
             shutdown_event.set()
             _shutdown_socket(server_socket)
-            for session in sessions.values():
-                _shutdown_socket(session["socket"])
+            
+            with SESSIONS_LOCK:
+                for session in sessions.values():
+                    _shutdown_socket(session["socket"])
                 
         signal.signal(signal.SIGTERM, signal_handler)
         signal.signal(signal.SIGINT, signal_handler)
@@ -202,10 +212,11 @@ def main():
 
                 logging.info("[GATEWAY] Accepted connection from client")
                 client_id = str(uuid.uuid4())
-                sessions[client_id] = {
-                    "socket": client_socket,
-                    "handler": MessageHandler(client_id),
-                }
+                with SESSIONS_LOCK:
+                    sessions[client_id] = {
+                        "socket": client_socket,
+                        "handler": MessageHandler(client_id),
+                    }
                 logging.info(f"[GATEWAY] Assigned client ID: {client_id}")
                 pool.apply_async(handle_client_request, (client_socket, client_id))
 
@@ -217,8 +228,9 @@ def main():
             output_queue.stop_consuming()
             dispatcher.join()
             output_queue.close()
-            for session in sessions.values():
-                session["socket"].close()
+            with SESSIONS_LOCK:
+                for session in sessions.values():
+                    session["socket"].close()
             heartbeat.stop()
         return 0
 
