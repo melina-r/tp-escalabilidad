@@ -5,6 +5,7 @@ import subprocess
 import logging
 import time
 import threading
+import signal
 
 PING_TIMEOUT = float(os.getenv("PING_TIMEOUT", "0.5"))
 HEARTBEAT_PORT = int(os.getenv("HEARTBEAT_PORT", "9500"))
@@ -28,6 +29,11 @@ def ping(host):
     finally:
         sock.close()
 
+_shutdown = threading.Event()
+def handle_sigterm(signum, frame):
+    logging.info("[MONITOR] Señal SIGTERM recibida, terminando...")
+    _shutdown.set()
+
 def restart(service):
     logging.info(f"[MONITOR] Reiniciando {service}")
     result = subprocess.run(["docker", "start", service], check=False, capture_output=True)
@@ -38,7 +44,7 @@ def restart(service):
 
 def watch_nodes():
     misses = {n: 0 for n in MONITORED_NODES}
-    while True:
+    while not _shutdown.is_set():
         now = time.time()
         for node in MONITORED_NODES:
             with _lock:
@@ -58,7 +64,7 @@ def watch_nodes():
                 if misses[node] == MAX_MISSES:
                     declare_dead(node)
                     misses[node] = 0
-        time.sleep(PING_INTERVAL)
+        _shutdown.wait(PING_INTERVAL)
 
 _lock = threading.Lock()
 _grace_until = {}
@@ -67,6 +73,8 @@ _dead = set()
 def declare_dead(node):
     """Reinicia el nodo si no está dentro del grace period. Lo llaman el watch loop
     (por misses) y el listener (por REPORTs)."""
+    if _shutdown.is_set():
+        return
     with _lock:
         if time.time() < _grace_until.get(node, 0):
             return
@@ -79,7 +87,7 @@ def listen_reports():
     """Escucha REPORTs de los nodos y marca como alive si llegan."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", REPORT_PORT))
-    while True:
+    while not _shutdown.is_set():
         data, addr = sock.recvfrom(1024)
         try:
             node = data.decode().split()[1]
@@ -95,6 +103,8 @@ def main():
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s | %(levelname)-8s | %(message)s")
     logging.info(f"[MONITOR] Vigilando {len(MONITORED_NODES)} nodos: {MONITORED_NODES}")
+    signal.signal(signal.SIGTERM, handle_sigterm)
+    signal.signal(signal.SIGINT, handle_sigterm)
     threading.Thread(target=listen_reports, daemon=True).start()
     time.sleep(STARTUP_GRACE) # Esperar a que los nodos arranquen
     watch_nodes()                                    # bloquea para siempre
