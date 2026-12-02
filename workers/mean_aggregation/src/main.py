@@ -41,18 +41,17 @@ class MeanState:
     def apply(self, payload: bytes) -> None:
         """Aplica un mensaje crudo del log (BatchResult o EofResult en TLV)."""
         result = partial_results.from_bytes(payload)
-        if isinstance(result, partial_results.BatchResult):
-            self.eof_emitters.add(result.emitter_id)
-            if result.emmited is not None:
-                self.expected[result.emitter_id] = result.emmited
-            return
-        self.received[result.emitter_id] = result.received.get(result.emitter_id, 0) + 1
-        for item in result.results:
-            if item.year <= 2020:
-                self.sum += item.word_count
-                self.n += 1
         if isinstance(result, partial_results.EofResult):
             self.eof_emitters.add(result.emitter_id)
+            if result.emitted is not None:
+                self.expected[result.emitter_id] = result.emitted
+            return
+        if isinstance(result, partial_results.BatchResult):
+            self.received[result.emitter_id] = result.received.get(result.emitter_id, 0) + 1
+            for item in result.results:
+                if item.year <= 2020:
+                    self.sum += item.word_count
+                    self.n += 1
 
     def __str__(self):
         return f"sum={self.sum} n={self.n} eofs={sorted(self.eof_emitters)}"
