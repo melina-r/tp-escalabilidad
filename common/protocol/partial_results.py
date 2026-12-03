@@ -286,19 +286,23 @@ class LongArticle(PartialResult):
             raise ValueError("Missing required fields for LongArticle") from error
 
 class ClientAborted(PartialResult):
-    """El cliente murió sin EOF: cada etapa descarta su estado y reenvia."""
-    def __init__(self, client):
+    """El gateway dio por perdido al cliente: cada etapa descarta su estado y reenvía.
+
+    Circula como token igual que EofResult (ver `seen` ahí)."""
+    def __init__(self, client, seen=()):
         super().__init__(client)
+        self.seen = set(seen)
 
     def to_tlv(self):
-        return serialize_result(
-            TypeResult.CLIENT_ABORTED, [(FieldType.CLIENT_ID, self.client)]
-        )
-    
+        fields = [(FieldType.CLIENT_ID, self.client)]
+        fields.extend((FieldType.REPLICA_ID, replica_id) for replica_id in self.seen)
+        return serialize_result(TypeResult.CLIENT_ABORTED, fields)
+
     @staticmethod
     def from_bytes(data):
         fields = deserialize_result(data, TypeResult.CLIENT_ABORTED)
-        return ClientAborted(dict(fields)[FieldType.CLIENT_ID])
+        seen = [value for field_type, value in fields if field_type == FieldType.REPLICA_ID]
+        return ClientAborted(dict(fields)[FieldType.CLIENT_ID], seen)
 
 
 class CleanedWords(PartialResult):

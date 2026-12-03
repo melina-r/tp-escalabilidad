@@ -20,7 +20,7 @@ conexiones distintas (que era el origen del bug con el exchange de control).
 IMPORTANTE: subir el prefetch o ackear antes de publicar rompe la garantía.
 """
 
-from common.protocol.partial_results import EofResult
+from common.protocol.partial_results import ClientAborted, EofResult
 import os
 import pickle
 from common.persistence.atomic import atomic_write
@@ -48,6 +48,8 @@ class EofTokenBarrier:
         state = self._load_state()
         self._pending = state.get("pending", {})
         self._finished = state.get("finished", {})
+        # shortcut: no se olvida nunca, expirarlos si hay muchos clientes abortados.
+        self._aborted = state.get("aborted", set())
 
     def _load_state(self):
         if not self.state_path or not os.path.exists(self.state_path):
@@ -62,8 +64,8 @@ class EofTokenBarrier:
         if not self.state_path:
             return
         os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
-        data = {"pending": self._pending, "finished": self._finished}
-        if data["pending"] or data["finished"]:
+        data = {"pending": self._pending, "finished": self._finished, "aborted": self._aborted}
+        if any(data.values()):
             atomic_write(self.state_path, pickle.dumps(data))
         elif os.path.exists(self.state_path):
             os.remove(self.state_path)
@@ -75,6 +77,8 @@ class EofTokenBarrier:
         `on_client_finished(client_id)` debe flushear y emitir el EOF propio
         (con `seen` vacío) hacia la etapa siguiente.
         """
+        if eof.client in self._aborted:
+            return
         first_sight = self.replica_id not in eof.seen
         if first_sight:
             eof.seen.add(self.replica_id)
@@ -103,3 +107,23 @@ class EofTokenBarrier:
             return
 
         self.input_queue.send(eof.to_tlv())
+
+    def is_aborted(self, client_id):
+        return client_id in self._aborted
+
+    def on_abort(self, abort: ClientAborted, forward):
+        """Procesa un abort recibido de la cola de entrada, antes del ack.
+
+        Olvida al cliente y hace circular el token. `forward(client_id)` debe mandar
+        un ClientAborted nuevo (`seen` vacío) a la etapa siguiente; lo llama sólo la
+        última réplica, cuando ya nadie en la etapa va a emitir datos del cliente.
+        """
+        self._pending.pop(abort.client, None)
+        self._finished.pop(abort.client, None)
+        self._aborted.add(abort.client)
+        self._save_state()
+        abort.seen.add(self.replica_id)
+        if len(abort.seen) < self.replica_amount:
+            self.input_queue.send(abort.to_tlv())
+        else:
+            forward(abort.client)

@@ -68,6 +68,11 @@ class CountAggregation(StatefulNode):
         self.output_exchange.send(
             partial_results.EofResult(client_id, emitter_id=ID, emitted=count).to_tlv(), routing_key=routing)
 
+    def _forward_abort(self, client_id):
+        routing = f"join_{crc32(client_id.encode('utf-8')) % JOIN_AMOUNT}"
+        self.output_exchange.send(
+            partial_results.ClientAborted(client_id).to_tlv(), routing_key=routing)
+
     def handle_sigterm(self, signum, frame):
         self.input_exchange.add_callback_threadsafe(
             self.input_exchange.stop_consuming

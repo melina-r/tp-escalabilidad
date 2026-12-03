@@ -328,7 +328,7 @@ def test_startup_ignores_loose_files(tmp_path):
 
 # ------------------------------------------- process_message y emisión
 
-from common.protocol.partial_results import ClientAborted
+from common.protocol.partial_results import Top20
 
 MAIN = "workers.mean_aggregation.src.main"
 
@@ -383,7 +383,7 @@ def test_unparseable_message_is_acked(tmp_path):
 
 def test_unknown_type_is_acked(tmp_path):
     worker = _new_worker(tmp_path)
-    handler = _process(worker, ClientAborted("client_1").to_tlv())
+    handler = _process(worker, Top20("client_1", "w", 1).to_tlv())
     assert handler.acked and not handler.nacked
     assert worker.clients == {}
 

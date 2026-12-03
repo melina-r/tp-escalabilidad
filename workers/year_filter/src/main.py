@@ -7,6 +7,7 @@ from common.protocol.partial_results import (
     Article,
     BatchResult,
     Before2020En,
+    ClientAborted,
     EofResult,
     from_bytes,
 )
@@ -50,6 +51,16 @@ class YearFilter:
             ack()
             return
 
+        if isinstance(input_result, ClientAborted):
+            self._emitted.pop(input_result.client, None)
+            self.eof_barrier.on_abort(input_result, self._forward_abort)
+            ack()
+            return
+
+        if self.eof_barrier.is_aborted(input_result.client):
+            ack()
+            return
+
         if isinstance(input_result, EofResult):
             self.eof_barrier.on_token(input_result, self._finish_client)
             ack()
@@ -88,6 +99,9 @@ class YearFilter:
             self.next_step_queue.send(BatchResult(input_result.client, forwarded, batch_id, emitter_id=ID, stage="year_filter").to_tlv())
             self._emitted.setdefault(input_result.client, {}).setdefault("next", set()).add(batch_id)
         ack()
+
+    def _forward_abort(self, client_id):
+        self.next_step_queue.send(ClientAborted(client_id).to_tlv())
 
     def handle_sigterm(self, signum, frame):
         logging.info("Received signal %s, stopping year filter", signum)
