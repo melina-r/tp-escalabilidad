@@ -54,7 +54,7 @@ class YearFilter:
         try:
             input_result = from_bytes(message)
         except ValueError as error:
-            logging.error(f"Error al deserializar el mensaje: {error}")
+            logging.error("Invalid message, discarding: %s", error)
             ack()
             return
 
@@ -72,7 +72,7 @@ class YearFilter:
             articles = input_result.results
         else:
             logging.error(
-                "Unexpected result type in year filter: %s",
+                "Unexpected message type, discarding: %s",
                 type(input_result).__name__,
             )
             ack()
@@ -86,7 +86,7 @@ class YearFilter:
                 year = int(article.date_modified.split("-", 1)[0])
             except (AttributeError, ValueError):
                 logging.error(
-                    "Invalid date_modified in article: %r", article.date_modified
+                    "Invalid date_modified in article, discarding: %r", article.date_modified
                 )
                 # evitamos reencolar para no entrar en un loop infinito
                 continue
@@ -123,7 +123,7 @@ class YearFilter:
         self.next_step_queue.send(ClientAborted(client_id).to_tlv())
 
     def handle_sigterm(self, signum, frame):
-        logging.info("Received signal %s, stopping year filter", signum)
+        logging.info("Received signal %s", signal.Signals(signum).name)
         self.input_queue.add_callback_threadsafe(self.input_queue.stop_consuming)
 
     def start(self):
@@ -134,11 +134,11 @@ class YearFilter:
                 try:
                     queue.close()
                 except Exception:
-                    logging.exception("Error closing year filter queue")
+                    logging.exception("Error closing queue")
 
 
 def main():
-    setup_logging()
+    setup_logging("YEAR_FILTER")
     year_filter = YearFilter()
     signal.signal(signal.SIGTERM, year_filter.handle_sigterm)
     signal.signal(signal.SIGINT, year_filter.handle_sigterm)
@@ -146,10 +146,10 @@ def main():
     try:
         year_filter.start()
     except Exception:
-        logging.exception("Year filter failed")
+        logging.exception("Worker failed")
     finally:
         heartbeat.stop()
-    logging.info("Year filter finished")
+    logging.info("Finished")
     return 0
 
 

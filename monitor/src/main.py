@@ -6,6 +6,8 @@ import subprocess
 import threading
 import time
 
+from common.utils.logger import setup_logging
+
 PING_TIMEOUT = float(os.getenv("PING_TIMEOUT", "0.5"))
 HEARTBEAT_PORT = int(os.getenv("HEARTBEAT_PORT", "9500"))
 PING_INTERVAL = int(os.getenv("PING_INTERVAL", "1"))
@@ -34,19 +36,19 @@ _shutdown = threading.Event()
 
 
 def handle_sigterm(signum, frame):
-    logging.info("[MONITOR] Señal SIGTERM recibida, terminando...")
+    logging.info("Received signal %s", signal.Signals(signum).name)
     _shutdown.set()
 
 
 def restart(service):
-    logging.info(f"[MONITOR] Reiniciando {service}")
+    logging.info("Restarting %s", service)
     result = subprocess.run(
         ["docker", "start", service], check=False, capture_output=True
     )
     if result.returncode == 0:
-        logging.info(f"[MONITOR] {service} reiniciado correctamente")
+        logging.info("%s restarted successfully", service)
     else:
-        logging.error(f"[MONITOR] Error al reiniciar {service}: {result.stderr}")
+        logging.error("Error restarting %s: %s", service, result.stderr)
 
 
 def watch_nodes():
@@ -63,13 +65,11 @@ def watch_nodes():
                     was_dead = node in _dead
                     _dead.discard(node)
                 if was_dead or misses[node]:
-                    logging.info(f"[MONITOR] {node} responde nuevamente")
+                    logging.info("%s is responding again", node)
                 misses[node] = 0
             else:
                 misses[node] += 1
-                logging.warning(
-                    f"[MONITOR] {node} no responde (intento {misses[node]})"
-                )
+                logging.warning("%s is not responding (attempt %d)", node, misses[node])
                 if misses[node] == MAX_MISSES:
                     declare_dead(node)
                     misses[node] = 0
@@ -89,7 +89,7 @@ def declare_dead(node):
     with _lock:
         if time.time() < _grace_until.get(node, 0):
             return
-        logging.warning(f"[MONITOR] {node} no responde, reiniciando...")
+        logging.warning("%s is not responding, restarting", node)
         restart(node)
         _dead.add(node)
         _grace_until[node] = time.time() + RESTART_GRACE
@@ -104,7 +104,7 @@ def listen_reports():
         try:
             node = data.decode().split()[1]
         except (IndexError, UnicodeDecodeError):
-            logging.error(f"[MONITOR] Error procesando REPORT: {data}")
+            logging.error("Error processing REPORT: %s", data)
             continue
         if node not in MONITORED_NODES:
             continue
@@ -113,10 +113,8 @@ def listen_reports():
 
 
 def main():
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s | %(levelname)-8s | %(message)s"
-    )
-    logging.info(f"[MONITOR] Vigilando {len(MONITORED_NODES)} nodos: {MONITORED_NODES}")
+    setup_logging("MONITOR")
+    logging.info("Watching %d nodes: %s", len(MONITORED_NODES), MONITORED_NODES)
     signal.signal(signal.SIGTERM, handle_sigterm)
     signal.signal(signal.SIGINT, handle_sigterm)
     threading.Thread(target=listen_reports, daemon=True).start()

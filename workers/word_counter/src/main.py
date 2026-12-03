@@ -48,14 +48,14 @@ class WordCounter:
         try:
             result = partial_results.from_bytes(body)
         except ValueError as e:
-            logging.error(f"Error parsing message: {e}")
+            logging.error("Invalid message, discarding: %s", e)
             ack()
             return
 
         if isinstance(result, partial_results.ClientAborted):
             self._forward_abort(result.client)
         elif isinstance(result, partial_results.EofResult):
-            logging.info(f"[WORD_COUNTER] EOF del cliente {result.client}")
+            logging.info("Received EOF from client %s", result.client)
             self._forward_eof(result)
         elif isinstance(result, partial_results.BatchResult):
             logging.debug("Received cleaned words")
@@ -79,7 +79,9 @@ class WordCounter:
                     emitter_id=partial_results.SHARED_EMITTER_ID,
                 ).to_tlv())
         else:
-            logging.error(f"Unknown message type: {type(result)}")
+            logging.error(
+                "Unexpected message type, discarding: %s", type(result).__name__
+            )
             ack()
             return
 
@@ -92,7 +94,7 @@ class WordCounter:
 
     def handle_sigterm(self, signum, frame):
         """Captura SIGTERM/SIGINT para un Graceful Quit."""
-        logging.info(f"[WORD_COUNTER] Señal {signum} recibida. Deteniendo servicios...")
+        logging.info("Received signal %s", signal.Signals(signum).name)
         self.input_queue.add_callback_threadsafe(self.input_queue.stop_consuming)
 
     def start(self):
@@ -105,10 +107,8 @@ class WordCounter:
 
 
 def main():
-    setup_logging()
-    logging.info(
-        "[WORD_COUNTER] Iniciado correctamente. Esperando conexiones/mensajes..."
-    )
+    setup_logging("WORD_COUNTER")
+    logging.info("Started, waiting for messages")
 
     word_counter = WordCounter()
     signal.signal(signal.SIGTERM, word_counter.handle_sigterm)
@@ -119,7 +119,7 @@ def main():
     finally:
         heartbeat.stop()
 
-    logging.info("[WORD_COUNTER] Proceso finalizado.")
+    logging.info("Finished")
     sys.exit(0)
 
 

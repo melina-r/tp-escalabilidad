@@ -153,7 +153,7 @@ def on_connection_lost(client_id, client, session, sessions, seen):
         if client.session is not session:
             return
     logging.warning(
-        f"[GATEWAY] Client {client_id} desconectado, abort en {ABORT_GRACE}s"
+        "Client %s disconnected, aborting in %ss", client_id, ABORT_GRACE
     )
     _start_timer(ABORT_GRACE, abort_if_gone, client_id, client, session, sessions, seen)
 
@@ -186,9 +186,9 @@ def finish_abort(client_id, seen):
             if name != ABORTED_FILE:
                 os.remove(os.path.join(os.path.dirname(path), name))
         atomic_write(path, ABORT_DONE)
-        logging.warning(f"[GATEWAY] Client {client_id} abortado")
+        logging.warning("Client %s aborted", client_id)
     except Exception:
-        logging.exception(f"[GATEWAY] Error abortando a {client_id}, se reintenta")
+        logging.exception("Error aborting client %s, retrying", client_id)
         _start_timer(ABORT_GRACE, finish_abort, client_id, seen)
 
 
@@ -214,7 +214,7 @@ def recover_clients():
         if os.path.exists(_aborted_path(client_id)):
             continue
         _clients(seen, client_id)
-        logging.info(f"[GATEWAY] Recuperado cliente {client_id}")
+        logging.info("Client %s recovered", client_id)
     return seen
 
 
@@ -246,7 +246,7 @@ def handle_client_request(client_socket, client_id):
     # Cerrar el socket desbloquea el recv() en el que suele estar esperando.
     def on_signal(signum, frame):
         logging.info(
-            "[GATEWAY] Request handler recibió %s", signal.Signals(signum).name
+            "Request handler received %s", signal.Signals(signum).name
         )
         stop.set()
         _shutdown_socket(client_socket)
@@ -269,9 +269,7 @@ def handle_client_request(client_socket, client_id):
                     try:
                         articles.append(handler.parse_article(fields))
                     except ValueError as e:
-                        logging.error(
-                            f"Error parsing article, registro descartado: {e}"
-                        )
+                        logging.error("Error parsing article, discarding: %s", e)
                 # Aunque no quede ningún artículo válido: cada etapa cuenta un
                 # batch por seq para saber que no le falta nada.
                 input_queue.send(
@@ -294,11 +292,11 @@ def handle_client_request(client_socket, client_id):
     except (OSError, EOFError):
         _shutdown_socket(client_socket)
         if stop.is_set():
-            logging.info("[GATEWAY] Request del cliente interrumpido por shutdown")
+            logging.info("Client request interrupted by shutdown")
         else:
-            logging.error("[GATEWAY] Conexión perdida durante request del cliente")
+            logging.error("Connection lost during client request")
     except Exception:
-        logging.exception("[GATEWAY] Error procesando request del cliente")
+        logging.exception("Error processing client request")
         # close() no alcanza: el padre tiene otro descriptor del mismo socket y
         # el cliente quedaría esperando el ACK. Con shutdown se entera y reconecta.
         _shutdown_socket(client_socket)
@@ -306,7 +304,7 @@ def handle_client_request(client_socket, client_id):
         if input_queue is not None:
             input_queue.close()
         client_socket.close()
-        logging.info("[GATEWAY] Finalizó handle_client_request")
+        logging.info("Client request handler finished")
     return not stop.is_set()
 
 
@@ -316,7 +314,7 @@ def _close_session(sessions, seen, client_id):
         session = sessions.pop(client_id, None)
     if session is None:
         return
-    logging.warning(f"[GATEWAY] Cerrando sesión previa del client {client_id}")
+    logging.warning("Closing previous session of client %s", client_id)
     client = seen[client_id]
     with client.cond:
         session["closed"] = True
@@ -348,7 +346,7 @@ def open_session(client_socket, sessions, seen):
             client.session = session  # invalida los aborts pendientes
 
     if aborted and not done:
-        logging.warning(f"[GATEWAY] Client {client_id} volvió después del abort")
+        logging.warning("Client %s returned after abort", client_id)
         ext.send_msg(client_socket, ext.MsgType.ABORTED)
         client_socket.close()
         return None
@@ -360,7 +358,7 @@ def open_session(client_socket, sessions, seen):
             on_connection_lost(client_id, client, session, sessions, seen)
         raise
     if done:
-        logging.info(f"[GATEWAY] Client {client_id} terminado")
+        logging.info("Client %s finished", client_id)
         client_socket.close()
         return None
 
@@ -412,9 +410,9 @@ def send_results(session, client, received, sessions, client_id):
                     ext.send_msg(sock, ext.MsgType.END_OF_RECORDS)
                 return
     except OSError:
-        logging.error("[GATEWAY] Conexión perdida enviando resultados")
+        logging.error("Connection lost while sending results")
     except Exception:
-        logging.exception("[GATEWAY] Error enviando resultados")
+        logging.exception("Error sending results")
         _shutdown_socket(sock)
     finally:
         with SESSIONS_LOCK:
@@ -446,7 +444,7 @@ def consume_result(message, ack, seen):
                 )
             )
     except (ValueError, KeyError) as e:
-        logging.error(f"[GATEWAY] Resultado inválido, se descarta: {e}")
+        logging.error("Invalid result, discarding: %s", e)
         ack()
         return
 
@@ -457,8 +455,12 @@ def consume_result(message, ack, seen):
         # Los emitter_id se repiten entre etapas: se cuenta (etapa, emisor).
         client.add_eof(result.stage, result.emitter_id, result.emitted)
         logging.info(
-            f"[GATEWAY] Received EOF from {result.stage}/{result.emitter_id}. "
-            f"EOFs: {len(client.eofs)}/{QUERY_COUNT}"
+            "Received EOF from %s/%s for client %s (%d/%d)",
+            result.stage,
+            result.emitter_id,
+            result.client,
+            len(client.eofs),
+            QUERY_COUNT,
         )
     else:
         client.add_batch(result.stage, result.emitter_id, batch_id, payload)
@@ -467,7 +469,7 @@ def consume_result(message, ack, seen):
 
 def handle_client_response(output_queue, seen):
     """Multipexa por client_id, unico consumido de results_queue"""
-    logging.info("[GATEWAY] Iniciando handle_client_response")
+    logging.info("Response dispatcher started")
 
     try:
         output_queue.start_consuming(
@@ -477,12 +479,10 @@ def handle_client_response(output_queue, seen):
     except Exception:
         # Sin dispatcher el gateway no sirve, pero el heartbeat seguiría respondiendo:
         # morir para que el monitor lo reinicie.
-        logging.exception(
-            "[GATEWAY] Error en el loop de consumo, terminando el proceso"
-        )
+        logging.exception("Error in consume loop, terminating process")
         os._exit(1)
     finally:
-        logging.info("[GATEWAY] Finalizó handle_client_response")
+        logging.info("Response dispatcher finished")
 
 
 def on_request_finished(lost_args, outcome):
@@ -511,7 +511,7 @@ def main():
     except RuntimeError:
         pass
 
-    setup_logging()
+    setup_logging("GATEWAY")
     heartbeat.start()
     shutdown_event = threading.Event()
     sessions = {}
@@ -528,7 +528,7 @@ def main():
         server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server_socket.bind((SERVER_HOST, SERVER_PORT))
         server_socket.listen(1)
-        logging.info("[GATEWAY] Listening to connections")
+        logging.info("Listening for connections")
         resume_aborts(sessions, seen)
 
         def signal_handler(signum, frame):
@@ -545,20 +545,20 @@ def main():
                     client_socket, _ = server_socket.accept()
                 except OSError:
                     if not shutdown_event.is_set():
-                        logging.exception("[GATEWAY] Error accepting client connection")
+                        logging.exception("Error accepting client connection")
                     break
 
-                logging.info("[GATEWAY] Accepted connection from client")
+                logging.info("Accepted client connection")
                 try:
                     ext.enable_keepalive(client_socket)
                     client_id = open_session(client_socket, sessions, seen)
                 except (OSError, EOFError, ValueError, KeyError):
-                    logging.exception("[GATEWAY] Handshake fallido, cerrando conexión")
+                    logging.exception("Handshake failed, closing connection")
                     client_socket.close()
                     continue
                 if client_id is None:
                     continue
-                logging.info(f"[GATEWAY] Assigned client ID: {client_id}")
+                logging.info("Assigned client ID: %s", client_id)
                 client = seen[client_id]
                 lost_args = (client_id, client, client.session, sessions, seen)
                 # partial y no lambda: el loop reasigna las variables. Los callbacks
@@ -570,8 +570,8 @@ def main():
                     error_callback=partial(on_request_finished, lost_args),
                 )
 
-        except Exception as e:
-            logging.exception(f"Error in gateway: {e}")
+        except Exception:
+            logging.exception("Gateway failed")
         finally:
             pool.terminate()
             pool.join()

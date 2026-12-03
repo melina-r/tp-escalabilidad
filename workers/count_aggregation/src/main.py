@@ -24,7 +24,6 @@ CHECKPOINT_INTERVAL = int(os.getenv("CHECKPOINT_INTERVAL", "100"))
 
 class CountAggregation(StatefulNode):
     STATE_CLASS = CountState
-    LOG_TAG = "COUNT_AGG"
 
     def __init__(self, input_exchange=None, output_queue=None, state_dir=None):
         if BATCH_SIZE < 1:
@@ -60,9 +59,7 @@ class CountAggregation(StatefulNode):
     def _emit(self, client_id, store, state):
         """Palabras ordenadas en batches de tamaño fijo con IDs fijos: si se
         repite tras una caída salen los mismos mensajes y el Join los descarta."""
-        logging.info(
-            f"[COUNT_AGG_{ID}] flushing {len(state.words)} words for client {client_id}"
-        )
+        logging.info("Flushing %d words for client %s", len(state.words), client_id)
         words = [
             partial_results.WordCount(client_id, word, count, {"en": en, "fr": fr})
             for word, (count, en, fr) in sorted(state.words.items())
@@ -99,7 +96,7 @@ class CountAggregation(StatefulNode):
 
 
 def main():
-    setup_logging()
+    setup_logging(f"COUNT_AGGREGATION_{ID}")
     aggregation_filter = CountAggregation()
     signal.signal(signal.SIGTERM, aggregation_filter.handle_sigterm)
     signal.signal(signal.SIGINT, aggregation_filter.handle_sigterm)

@@ -51,14 +51,14 @@ class WordCleaner:
         try:
             result = partial_results.from_bytes(body)
         except ValueError as e:
-            logging.error(f"Error parsing message: {e}")
+            logging.error("Invalid message, discarding: %s", e)
             ack()
             return
 
         if isinstance(result, partial_results.ClientAborted):
             self._forward_abort(result.client)
         elif isinstance(result, partial_results.EofResult):
-            logging.info(f"[WORD_CLEANER] EOF del cliente {result.client}")
+            logging.info("Received EOF from client %s", result.client)
             self._forward_eof(result)
         elif isinstance(result, partial_results.BatchResult):
             outs = []
@@ -84,7 +84,9 @@ class WordCleaner:
             self.output_word_counter.send(payload)
             self.output_article_counter.send(payload)
         else:
-            logging.error(f"Unknown message type: {type(result)}")
+            logging.error(
+                "Unexpected message type, discarding: %s", type(result).__name__
+            )
             ack()
             return
         ack()
@@ -107,7 +109,7 @@ class WordCleaner:
 
     def handle_sigterm(self, signum, frame):
         """Captura SIGTERM/SIGINT para un Graceful Quit."""
-        logging.info(f"[WORD_CLEANER] Señal {signum} recibida. Deteniendo servicios...")
+        logging.info("Received signal %s", signal.Signals(signum).name)
 
         self.input_queue.add_callback_threadsafe(self.input_queue.stop_consuming)
 
@@ -121,10 +123,8 @@ class WordCleaner:
 
 
 def main():
-    setup_logging()
-    logging.info(
-        "[WORD_CLEANER] Iniciado correctamente. Esperando conexiones/mensajes..."
-    )
+    setup_logging("WORD_CLEANER")
+    logging.info("Started, waiting for messages")
     cleaner = WordCleaner()
     signal.signal(signal.SIGTERM, cleaner.handle_sigterm)
     signal.signal(signal.SIGINT, cleaner.handle_sigterm)
@@ -134,7 +134,7 @@ def main():
     finally:
         heartbeat.stop()
 
-    logging.info("[WORD_CLEANER] Proceso finalizado.")
+    logging.info("Finished")
     sys.exit(0)
 
 

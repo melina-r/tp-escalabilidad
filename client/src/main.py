@@ -65,7 +65,7 @@ class RunState:
         except FileNotFoundError:
             self.run = None
         if self.run is not None and self.run["input_file"] != input_file:
-            logging.warning("La ejecución guardada es de otro dataset, se descarta")
+            logging.warning("Saved run belongs to another dataset, discarding")
             self.clear()
             self.run = None
         if self.run is None:
@@ -82,7 +82,7 @@ class RunState:
             }
             self.save()
         else:
-            logging.info("Retomando la ejecución %s", self.run["run_id"])
+            logging.info("Resuming run %s", self.run["run_id"])
 
         self.wal.recover()
         self.received = sum(1 for _ in self.wal.replay())
@@ -126,7 +126,7 @@ class Client:
         }
 
     def handle_signal(self, signum, frame):
-        logging.info("Received %s signal", signal.Signals(signum).name)
+        logging.info("Received signal %s", signal.Signals(signum).name)
         self.closed = True
         self._shutdown()
 
@@ -219,15 +219,15 @@ class Client:
             paths = [input_path]
         total_gb = sum(os.path.getsize(path) for path in paths) / 1e9
         done_gb = 0.0
-        logging.info("Dataset: %d archivos, %.2f GB", len(paths), total_gb)
+        logging.info("Dataset: %d files, %.2f GB", len(paths), total_gb)
         logging.info("Sending article records from batch %d", run["next_seq"])
 
         seq = 0
         for i, path in enumerate(paths, 1):
-            logging.info(f"Processing {path}")
+            logging.info("Processing %s", path)
             done_gb += os.path.getsize(path) / 1e9
             logging.info(
-                "[%d/%d] %.2f/%.2f GB (%.0f%%)",
+                "Progress: %d/%d files, %.2f/%.2f GB (%.0f%%)",
                 i,
                 len(paths),
                 done_gb,
@@ -341,11 +341,11 @@ class Client:
             except ConnectionLost as e:
                 if self.closed:
                     return
-                logging.warning("Conexión con el gateway perdida (%s), reintentando", e)
+                logging.warning("Connection to gateway lost, retrying: %s", e)
                 time.sleep(RECONNECT_DELAY)
             except ext.RunAborted:
                 logging.warning(
-                    "El gateway abortó la ejecución %s, empieza otra", run["run_id"]
+                    "Gateway aborted run %s, starting a new one", run["run_id"]
                 )
                 state_dir = os.path.dirname(self.state.run_path)
                 self.state.clear()
@@ -355,7 +355,7 @@ class Client:
 
 
 def main() -> int:
-    setup_logging()
+    setup_logging("CLIENT")
     client = Client(RunState(STATE_DIR, INPUT_FILE))
     try:
         client.run()
