@@ -39,8 +39,8 @@ class YearFilter:
     def _finish_client(self, client_id):
         """Esta réplica ya procesó todos los artículos del cliente: cerrar."""
         counts = self._emitted.pop(client_id, {})
-        self.output_queue.send(EofResult(client_id, emitter_id=ID, emitted=counts.get("out", ()), stage="year_filter").to_tlv())
-        self.next_step_queue.send(EofResult(client_id, emitter_id=ID, emitted=counts.get("next", ()), stage="year_filter").to_tlv())
+        self.output_queue.send(EofResult(client_id, emitter_id=ID, emitted=len(counts.get("out", ())), stage="year_filter").to_tlv())
+        self.next_step_queue.send(EofResult(client_id, emitter_id=ID, emitted=len(counts.get("next", ())), stage="year_filter").to_tlv())
 
     def process_data_message(self, message, ack, nack):
         try:
@@ -82,11 +82,11 @@ class YearFilter:
         if before2020:
             batch_id = f"{input_result.batch_id}.0"
             self.output_queue.send(BatchResult(input_result.client, before2020, batch_id, emitter_id=ID).to_tlv())
-            self._emitted.setdefault(input_result.client, {}).setdefault("out", 0)
+            self._emitted.setdefault(input_result.client, {}).setdefault("out", set()).add(batch_id)
         if forwarded:
             batch_id = f"{input_result.batch_id}.1"
             self.next_step_queue.send(BatchResult(input_result.client, forwarded, batch_id, emitter_id=ID).to_tlv())
-            self._emitted.setdefault(input_result.client, {}).setdefault("next", 0)
+            self._emitted.setdefault(input_result.client, {}).setdefault("next", set()).add(batch_id)
         ack()
 
     def handle_sigterm(self, signum, frame):

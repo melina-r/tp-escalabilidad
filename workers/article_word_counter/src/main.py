@@ -38,7 +38,7 @@ class ArticleWordCounter:
     def _process_eof(self, client_id):
         target = crc32(client_id.encode("utf-8")) % AGGREGATION_AMOUNT
         counts = self._emitted.pop(client_id, {})
-        eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=counts.get(target, ())).to_tlv()
+        eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=len(counts.get(target, ()))).to_tlv()
         self.data_output_exchange[target].send(eof)           # EOF SOLO a su réplica
 
 
@@ -64,11 +64,11 @@ class ArticleWordCounter:
             ]
             if records:
                 target = crc32(result.client.encode("utf-8")) % AGGREGATION_AMOUNT
+                batch_id = f"{result.batch_id}.{target}"
                 self.data_output_exchange[target].send(
-                    partial_results.BatchResult(result.client, records, f"{result.batch_id}.{target}", emitter_id=ID).to_tlv()
+                    partial_results.BatchResult(result.client, records, batch_id, emitter_id=ID).to_tlv()
                 )
-                counts = self._emitted.setdefault(result.client, {})
-                counts[target] = counts.get(target, ()) + (len(records),)
+                self._emitted.setdefault(result.client, {}).setdefault(target, set()).add(batch_id)
 
         else:
             logging.error(f"Unknown message type: {type(result)}")

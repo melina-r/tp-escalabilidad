@@ -30,7 +30,7 @@ class CountState:
                 self.expected[result.emitter_id] = result.emitted
             return
         if result.emitter_id >= 0 and result.batch_id is not None:
-            self.received[result.emitter_id] = self.received.get(result.emitter_id, 0) + 1
+            self.received.setdefault(result.emitter_id, set()).add(result.batch_id)
         for item in result.results:
             total = self.words.setdefault(item.word, [0, 0, 0])
             total[0] += item.count
@@ -40,7 +40,7 @@ class CountState:
     def is_complete(self, upstream_amount):
         if len(self.eof_emitters) < upstream_amount:
             return False
-        return all(self.received.get(e, 0) >= n for e, n in self.expected.items())
+        return all(len(self.received.get(e, ())) >= n for e, n in self.expected.items())
 
     def __str__(self):
         return f"words={len(self.words)} eofs={sorted(self.eof_emitters)}"
@@ -80,11 +80,11 @@ class CountState:
         emitters = [take(HEADER)[0] for _ in range(take(HEADER)[0])]
         expected = {}
         for _ in range(take(HEADER)[0]):
-            e, _ = take(HEADER)[0], take(HEADER)[0]
-            expected[e] = take(HEADER)[0]
+            e, n = take(HEADER)[0], take(HEADER)[0]
+            expected[e] = n
         received = {}
         for _ in range(take(HEADER)[0]):
-            e, _ = take(HEADER)[0], take(HEADER)[0]
+            e = take(HEADER)[0]
             ids = set()
             for _ in range(take(HEADER)[0]):
                 (length,) = take(HEADER)

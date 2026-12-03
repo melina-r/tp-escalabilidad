@@ -72,8 +72,9 @@ class MeanState:
         parts.append(EMITTER.pack(len(self.received)))
         for e, ids in self.received.items():
             parts.append(EMITTER.pack(e) + EMITTER.pack(len(ids)))
-            for id in ids:
-                parts.append(EMITTER.pack(id))
+            for bid in ids:
+                encoded = bid.encode("utf-8")
+                parts.append(EMITTER.pack(len(encoded)) + encoded)
         return b"".join(parts)
 
     @staticmethod
@@ -99,8 +100,14 @@ class MeanState:
         received = {}
         for _ in range(take(EMITTER)):
             e = take(EMITTER)
-            count = take(EMITTER)
-            received[e] = {take(EMITTER) for _ in range(count)}
+            ids = set()
+            for _ in range(take(EMITTER)):
+                length = take(EMITTER)
+                if pos + length > len(data):
+                    raise CorruptRecordError(f"mean state id past end at {pos}")
+                ids.add(data[pos:pos + length].decode("utf-8"))
+                pos += length
+            received[e] = ids
         if pos != len(data):
             raise CorruptRecordError(f"mean state has {len(data) - pos} trailing bytes")
         return MeanState(sum_, n, emitters, expected, received)

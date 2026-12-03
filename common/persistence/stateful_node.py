@@ -151,7 +151,7 @@ class StatefulNode:
         store, state = self._client(result.client)
         if store.is_processed(record_id):
             if isinstance(result, partial_results.BatchResult) and result.emitter_id >= 0:
-                state.receive.setdefault(result.emitter_id, set()).add(result.batch_id)
+                state.received.setdefault(result.emitter_id, set()).add(result.batch_id)
             ack()
             return
 

@@ -67,7 +67,7 @@ class WordCleaner:
                 ).to_tlv()
                 self.output_word_counter.send(payload)
                 self.output_article_counter.send(payload)
-                self._emitted.setdefault(result.client, {}).setdefault("out", 0)
+                self._emitted.setdefault(result.client, set()).add(batch_id)
         else:
             logging.error(f"Unknown message type: {type(result)}")
             ack()
@@ -75,7 +75,7 @@ class WordCleaner:
         ack()
 
     def _forward_eof(self, client_id):
-        n = self._emitted.pop(client_id, ())
+        n = len(self._emitted.pop(client_id, ()))
         eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=n).to_tlv()
         self.output_article_counter.send(eof)
         self.output_word_counter.send(eof)
