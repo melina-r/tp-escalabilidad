@@ -44,6 +44,16 @@ class WordCleaner:
             ack()
             return
 
+        if isinstance(result, partial_results.ClientAborted):
+            self._emitted.pop(result.client, None)
+            self.eof_barrier.on_abort(result, self._forward_abort)
+            ack()
+            return
+
+        if self.eof_barrier.is_aborted(result.client):
+            ack()
+            return
+
         if isinstance(result, partial_results.EofResult):
             logging.info("Received EOF token")
             self.eof_barrier.on_token(result, self._forward_eof)
@@ -79,6 +89,11 @@ class WordCleaner:
         eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=n).to_tlv()
         self.output_article_counter.send(eof)
         self.output_word_counter.send(eof)
+
+    def _forward_abort(self, client_id):
+        abort = partial_results.ClientAborted(client_id).to_tlv()
+        self.output_article_counter.send(abort)
+        self.output_word_counter.send(abort)
 
     def handle_sigterm(self, signum, frame):
         """Captura SIGTERM/SIGINT para un Graceful Quit."""

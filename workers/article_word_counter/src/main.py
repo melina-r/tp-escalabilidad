@@ -50,6 +50,16 @@ class ArticleWordCounter:
             ack()
             return
 
+        if isinstance(result, partial_results.ClientAborted):
+            self._emitted.pop(result.client, None)
+            self.eof_barrier.on_abort(result, self._forward_abort)
+            ack()
+            return
+
+        if self.eof_barrier.is_aborted(result.client):
+            ack()
+            return
+
         if isinstance(result, partial_results.EofResult):
             logging.info("Received EOF token")
             self.eof_barrier.on_token(result, self._process_eof)
@@ -76,6 +86,10 @@ class ArticleWordCounter:
             return
 
         ack()
+
+    def _forward_abort(self, client_id):
+        target = crc32(client_id.encode("utf-8")) % AGGREGATION_AMOUNT
+        self.data_output_exchange[target].send(partial_results.ClientAborted(client_id).to_tlv())
 
     def handle_sigterm(self, signum, frame):
         logging.info(f"[ARTICLE_WC] Señal {signum} recibida...")

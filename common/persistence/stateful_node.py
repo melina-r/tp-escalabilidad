@@ -46,6 +46,9 @@ class StatefulNode:
     def _emit(self, client_id, store, state):
         raise NotImplementedError
 
+    def _forward_abort(self, client_id):
+        """Reenvía el abort a la etapa siguiente; por defecto es la última."""
+
     def _recover_clients(self):
         """Recorre state_dir antes de consumir.
 
@@ -88,13 +91,24 @@ class StatefulNode:
 
         store, state = self.clients[client_id]
         self._emit(client_id, store, state)
+        self._close_client(client_id)
 
+    def _abort_client(self, client_id):
+        """Cierra al cliente sin emitir. Reenvía aunque ya esté terminado (otra
+        réplica puede no estarlo) y deja finished.bin aunque no lo conozca, para
+        descartar lo que llegue después."""
+        self._forward_abort(client_id)
+        self._close_client(client_id)
+        logging.info(f"[{self.LOG_TAG}] Cliente {client_id} abortado")
+
+    def _close_client(self, client_id):
         client_dir = os.path.join(self.state_dir, client_id)
         atomic_write(os.path.join(client_dir, FINISHED_FILE), b"")
         self.finished.add(client_id)
-        store.close()
+        if client_id in self.clients:
+            store, _ = self.clients.pop(client_id)
+            store.close()
         self._cleanup_client(client_dir)
-        del self.clients[client_id]
         self.pending.pop(client_id, None)
 
     def _client(self, client_id):
@@ -132,7 +146,11 @@ class StatefulNode:
             ack()
             return
 
-        # shortcut: ClientAborted se descarta sin limpiar el estado del cliente; TODO
+        if isinstance(result, partial_results.ClientAborted):
+            self._abort_client(result.client)
+            ack()
+            return
+
         if not isinstance(result, (partial_results.BatchResult, partial_results.EofResult)):
             logging.error(f"[{self.LOG_TAG}] Tipo inesperado {type(result).__name__}, se descarta")
             ack()

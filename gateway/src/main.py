@@ -5,15 +5,16 @@ import signal
 import socket
 import threading
 import uuid
+from functools import partial
 from itertools import islice
 import multiprocessing
 from message_handler import MessageHandler
 
 from common.middleware import MessageMiddlewareQueueRabbitMQ
-from common.persistence import StateStore
+from common.persistence import StateStore, atomic_write
 from common.persistence.utils import fsync_dir
 from common.protocol import external_protocol as ext
-from common.protocol.partial_results import BatchResult
+from common.protocol.partial_results import BatchResult, ClientAborted
 from common.utils.logger import setup_logging
 from common.utils import heartbeat
 from common.protocol import partial_results
@@ -29,9 +30,13 @@ BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 100))
 HANDSHAKE_TIMEOUT = float(os.environ.get("HANDSHAKE_TIMEOUT", 5))
 WORKER_POOL_SIZE = int(os.environ.get("WORKER_POOL_SIZE", str(os.cpu_count() or 4)))
 STATE_DIR = os.environ.get("STATE_DIR", "/state")
+ABORT_GRACE = float(os.environ.get("ABORT_GRACE", 60))
 SEND_LOCK = multiprocessing.Lock()
-SESSIONS_LOCK = threading.Lock()
+SESSIONS_LOCK = threading.RLock()
 EOF_PREFIX = "eof/"
+ABORTED_FILE = "aborted.bin"
+ABORT_PENDING = b"pending"
+ABORT_DONE = b"done"
 
 
 class _NoState:
@@ -62,11 +67,11 @@ class ClientState:
         self.eofs = set()
         self.results = 0
         self.expected = {}
-        self.received = {} 
+        self.received = {}
         for record_id, payload in self.store.iter_log():
             self._count(record_id, payload)
         self.dropped = False
-        # Protege lo de arriba y despierta al emisor de la sesión.
+        self.session = None
         self.cond = threading.Condition()
 
 
@@ -102,10 +107,14 @@ class ClientState:
             return False
         return all(len(self.received.get((stage, emitter), set())) >= expected for (stage, emitter), expected in self.expected.items())
 
-    def drop(self):
+    def close(self):
         with self.cond:
             self.dropped = True
             self.store.close()
+
+    def drop(self):
+        with self.cond:
+            self.close()
             shutil.rmtree(self.dir, ignore_errors=True)
             fsync_dir(STATE_DIR)
 
@@ -116,11 +125,80 @@ def _clients(seen, client_id):
     return seen[client_id]
 
 
+def _aborted_path(client_id):
+    return os.path.join(STATE_DIR, client_id, ABORTED_FILE)
+
+
+def _start_timer(delay, function, *args):
+    timer = threading.Timer(delay, function, args)
+    timer.daemon = True
+    timer.start()
+
+
+def on_connection_lost(client_id, client, session, sessions, seen):
+    """Se perdió `session`: si el cliente no abrió otra, tiene ABORT_GRACE para hacerlo."""
+    with SESSIONS_LOCK:
+        if client.session is not session:
+            return
+    logging.warning(f"[GATEWAY] Client {client_id} desconectado, abort en {ABORT_GRACE}s")
+    _start_timer(ABORT_GRACE, abort_if_gone, client_id, client, session, sessions, seen)
+
+
+def abort_if_gone(client_id, client, session, sessions, seen):
+    """Vencido el grace period, decide el abort. El marcador lo hace irrevocable:
+    desde ahí open_session rechaza al cliente."""
+    with SESSIONS_LOCK:
+        if client.session is not session or seen.get(client_id) is not client:
+            return
+        atomic_write(_aborted_path(client_id), ABORT_PENDING)
+        _close_session(sessions, seen, client_id)
+    finish_abort(client_id, seen)
+
+
+def finish_abort(client_id, seen):
+    """Publica el abort y recién después borra el estado: una caída en el medio lo
+    publica de nuevo al arrancar (los workers deben tolerar duplicados)."""
+    try:
+        queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+        try:
+            queue.send(ClientAborted(client_id).to_tlv())
+        finally:
+            queue.close()
+        client = seen.pop(client_id, None)
+        if client is not None:
+            client.close()
+        path = _aborted_path(client_id)
+        for name in os.listdir(os.path.dirname(path)):
+            if name != ABORTED_FILE:
+                os.remove(os.path.join(os.path.dirname(path), name))
+        atomic_write(path, ABORT_DONE)
+        logging.warning(f"[GATEWAY] Client {client_id} abortado")
+    except Exception:
+        logging.exception(f"[GATEWAY] Error abortando a {client_id}, se reintenta")
+        _start_timer(ABORT_GRACE, finish_abort, client_id, seen)
+
+
+def resume_aborts(sessions, seen):
+    """Al arrancar: da el grace period a los recuperados y termina los aborts a medias."""
+    for client_id, client in list(seen.items()):
+        on_connection_lost(client_id, client, None, sessions, seen)
+    for client_id in os.listdir(STATE_DIR):
+        try:
+            with open(_aborted_path(client_id), "rb") as file:
+                pending = file.read() != ABORT_DONE
+        except FileNotFoundError:
+            continue
+        if pending:
+            _start_timer(0, finish_abort, client_id, seen)
+
+
 def recover_clients():
     """Al arrancar: reabre el ClientState de cada cliente que quedó a medias."""
     os.makedirs(STATE_DIR, exist_ok=True)
     seen = {}
     for client_id in os.listdir(STATE_DIR):
+        if os.path.exists(_aborted_path(client_id)):
+            continue
         _clients(seen, client_id)
         logging.info(f"[GATEWAY] Recuperado cliente {client_id}")
     return seen
@@ -146,6 +224,8 @@ def handshake(client_socket):
 
 
 def handle_client_request(client_socket, client_id):
+    """Corre en un proceso hijo. Devuelve True si el upload se cortó sin EOF: no
+    puede saber si el cliente reconectó, así que el abort lo decide el padre."""
     stop = threading.Event()
     # El proceso hijo hereda el handler del padre: lo reemplazamos por uno propio.
     # Cerrar el socket desbloquea el recv() en el que suele estar esperando.
@@ -183,7 +263,7 @@ def handle_client_request(client_socket, client_id):
                 input_queue.send(handler.create_eof().to_tlv())
                 with SEND_LOCK:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
-                return
+                return False
 
             raise ValueError(f"Unexpected client message type: {msg_type}")
     except (OSError, EOFError):
@@ -202,6 +282,7 @@ def handle_client_request(client_socket, client_id):
             input_queue.close()
         client_socket.close()
         logging.info("[GATEWAY] Finalizó handle_client_request")
+    return not stop.is_set()
 
 
 def _close_session(sessions, seen, client_id):
@@ -210,7 +291,7 @@ def _close_session(sessions, seen, client_id):
         session = sessions.pop(client_id, None)
     if session is None:
         return
-    logging.warning(f"[GATEWAY] Client {client_id} reconectó, cerrando sesión previa")
+    logging.warning(f"[GATEWAY] Cerrando sesión previa del client {client_id}")
     client = seen[client_id]
     with client.cond:
         session["closed"] = True
@@ -221,28 +302,44 @@ def _close_session(sessions, seen, client_id):
 def open_session(client_socket, sessions, seen):
     """HELLO -> HELLO_ACK. Devuelve el client_id, o None si el cliente sólo venía a
     confirmar que terminó (done=True): se borra su estado antes de responder, así
-    el HELLO_ACK le asegura que ya no hace falta volver."""
+    el HELLO_ACK le asegura que ya no hace falta volver. También None si la corrida
+    fue abortada: se le responde ABORTED para que empiece otra."""
     client_id, received, done = handshake(client_socket)
-    _close_session(sessions, seen, client_id)
-    if done:
-        client = seen.pop(client_id, None)
-        if client is not None:
-            client.drop()
-    else:
-        client = _clients(seen, client_id)
-        if received > client.results:
-            raise ValueError(
-                f"Client {client_id} tiene {received} batches y el gateway {client.results}"
-            )
+    session = {"socket": client_socket, "closed": False}
+    with SESSIONS_LOCK:
+        _close_session(sessions, seen, client_id)
+        aborted = os.path.exists(_aborted_path(client_id))
+        if done:
+            # Con un abort decidido, el estado lo limpia finish_abort.
+            client = None if aborted else seen.pop(client_id, None)
+            if client is not None:
+                client.drop()
+        elif not aborted:
+            client = _clients(seen, client_id)
+            if received > client.results:
+                raise ValueError(
+                    f"Client {client_id} tiene {received} batches y el gateway {client.results}"
+                )
+            client.session = session  # invalida los aborts pendientes
 
-    ext.send_msg(client_socket, ext.MsgType.HELLO_ACK, client_id, BATCH_SIZE)
+    if aborted and not done:
+        logging.warning(f"[GATEWAY] Client {client_id} volvió después del abort")
+        ext.send_msg(client_socket, ext.MsgType.ABORTED)
+        client_socket.close()
+        return None
+
+    try:
+        ext.send_msg(client_socket, ext.MsgType.HELLO_ACK, client_id, BATCH_SIZE)
+    except OSError:
+        if not done:
+            on_connection_lost(client_id, client, session, sessions, seen)
+        raise
     if done:
         logging.info(f"[GATEWAY] Client {client_id} terminado")
         client_socket.close()
         return None
 
     client_socket.settimeout(None)
-    session = {"socket": client_socket, "closed": False}
     with SESSIONS_LOCK:
         sessions[client_id] = session
     threading.Thread(
@@ -353,6 +450,26 @@ def handle_client_response(output_queue, seen):
     finally:
         logging.info("[GATEWAY] Finalizó handle_client_response")
 
+def on_request_finished(lost_args, outcome):
+    """outcome: el bool de handle_client_request, o la excepción con la que murió."""
+    if outcome:
+        on_connection_lost(*lost_args)
+    else:
+        threading.Thread(target=watch_session, args=(lost_args,), daemon=True).start()
+
+
+def watch_session(lost_args):
+    """Subido el EOF ya no hay proceso hijo leyendo: espera acá el cierre del socket.
+    En una corrida normal también se cierra, pero el done=True llega antes que el abort."""
+    sock = lost_args[2]["socket"]
+    try:
+        while sock.recv(1):
+            pass
+    except OSError:
+        pass
+    on_connection_lost(*lost_args)
+
+
 def main():
     try:
         multiprocessing.set_start_method("fork")
@@ -375,6 +492,7 @@ def main():
         server_socket.bind((SERVER_HOST, SERVER_PORT))
         server_socket.listen(1)
         logging.info("[GATEWAY] Listening to connections")
+        resume_aborts(sessions, seen)
 
         def signal_handler(signum, frame):
             shutdown_event.set()
@@ -404,7 +522,15 @@ def main():
                 if client_id is None:
                     continue
                 logging.info(f"[GATEWAY] Assigned client ID: {client_id}")
-                pool.apply_async(handle_client_request, (client_socket, client_id))
+                client = seen[client_id]
+                lost_args = (client_id, client, client.session, sessions, seen)
+                # partial y no lambda: el loop reasigna las variables. Los callbacks
+                # corren en un hilo del padre.
+                pool.apply_async(
+                    handle_client_request, (client_socket, client_id),
+                    callback=partial(on_request_finished, lost_args),
+                    error_callback=partial(on_request_finished, lost_args),
+                )
 
         except Exception as e:
             logging.exception(f"Error in gateway: {e}")

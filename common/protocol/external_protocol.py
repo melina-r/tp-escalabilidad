@@ -13,6 +13,12 @@ class MsgType:
     RESULT_BATCH = 6
     HELLO = 7
     HELLO_ACK = 8
+    ABORTED = 9
+
+
+class RunAborted(Exception):
+    """El gateway abortó esta ejecución: hay que empezar otra con un id nuevo."""
+
 
 def serialize_uint32(u):
     return u.to_bytes(UINT32_SIZE, "big")
@@ -115,6 +121,7 @@ RECV_MSG_HANDLERS = {
     MsgType.RESULT_BATCH: _recv_result_batch,
     MsgType.HELLO: _recv_hello,
     MsgType.HELLO_ACK: _recv_hello_ack,
+    MsgType.ABORTED: _recv_empty,
 }
 
 def _write_hello(buf, client_id, received=0, done=False):
@@ -191,6 +198,7 @@ SEND_MSG_HANDLERS = {
     MsgType.END_OF_RECORDS: _write_empty,
     MsgType.HELLO: _write_hello,
     MsgType.HELLO_ACK: _write_hello_ack,
+    MsgType.ABORTED: _write_empty,
 }
 
 
@@ -217,9 +225,11 @@ def enable_keepalive(socket):
 
 def client_hello(socket, client_id, received=0, done=False):
     """Handshake del lado cliente: HELLO(client_id, received, done) -> HELLO_ACK.
-    Devuelve (client_id confirmado por el servidor, batch_size)."""
+    Devuelve (client_id confirmado por el servidor, batch_size), o lanza RunAborted."""
     send_msg(socket, MsgType.HELLO, client_id, received, done)
     msg_type, body = recv_msg(socket)
+    if msg_type == MsgType.ABORTED:
+        raise RunAborted(client_id)
     if msg_type != MsgType.HELLO_ACK:
         raise TypeError(f"Expected a HELLO_ACK message, got {msg_type}")
     return body
