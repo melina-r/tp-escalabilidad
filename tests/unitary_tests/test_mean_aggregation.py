@@ -180,7 +180,8 @@ def test_mean_aggregation_without_articles_before_2020(mean_aggregation_setup):
 # ------------------------------------------------------------- MeanState
 
 from common.persistence.wal import CorruptRecordError
-from workers.mean_aggregation.src.main import MeanState, eof_record_id
+from common.persistence.stateful_node import eof_record_id
+from workers.mean_aggregation.src.main import MeanState
 
 
 def _state_tuple(state):

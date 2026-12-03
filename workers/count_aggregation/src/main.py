@@ -29,13 +29,21 @@ class CountAggregation(StatefulNode):
     def __init__(self, input_exchange=None, output_queue=None, state_dir=None):
         if BATCH_SIZE < 1:
             raise ValueError("COUNT_AGGREGATION_BATCH_SIZE must be greater than zero")
-        self.input_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(
-            MOM_HOST,
-            AGGREGATION_PREFIX,
-            [f"{AGGREGATION_PREFIX}_{ID}"],
-            queue_name=f"{AGGREGATION_PREFIX}_{ID}",
-        ) if input_exchange is None else input_exchange
-        self.output_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, OUTPUT_EXCHANGE, []) if output_queue is None else output_queue
+        self.input_exchange = (
+            middleware.MessageMiddlewareExchangeRabbitMQ(
+                MOM_HOST,
+                AGGREGATION_PREFIX,
+                [f"{AGGREGATION_PREFIX}_{ID}"],
+                queue_name=f"{AGGREGATION_PREFIX}_{ID}",
+            )
+            if input_exchange is None
+            else input_exchange
+        )
+        self.output_exchange = (
+            middleware.MessageMiddlewareExchangeRabbitMQ(MOM_HOST, OUTPUT_EXCHANGE, [])
+            if output_queue is None
+            else output_queue
+        )
         super().__init__(state_dir or STATE_DIR)
 
     @property
@@ -52,7 +60,9 @@ class CountAggregation(StatefulNode):
     def _emit(self, client_id, store, state):
         """Palabras ordenadas en batches de tamaño fijo con IDs fijos: si se
         repite tras una caída salen los mismos mensajes y el Join los descarta."""
-        logging.info(f"[COUNT_AGG_{ID}] flushing {len(state.words)} words for client {client_id}")
+        logging.info(
+            f"[COUNT_AGG_{ID}] flushing {len(state.words)} words for client {client_id}"
+        )
         words = [
             partial_results.WordCount(client_id, word, count, {"en": en, "fr": fr})
             for word, (count, en, fr) in sorted(state.words.items())
@@ -61,22 +71,26 @@ class CountAggregation(StatefulNode):
         count = 0
         for i, offset in enumerate(range(0, len(words), BATCH_SIZE)):
             batch = partial_results.BatchResult(
-                client_id, words[offset : offset + BATCH_SIZE], f"count_agg_{ID}/{i}", emitter_id=ID
+                client_id,
+                words[offset : offset + BATCH_SIZE],
+                f"count_agg_{ID}/{i}",
+                emitter_id=ID,
             )
             self.output_exchange.send(batch.to_tlv(), routing_key=routing)
             count += 1
         self.output_exchange.send(
-            partial_results.EofResult(client_id, emitter_id=ID, emitted=count).to_tlv(), routing_key=routing)
+            partial_results.EofResult(client_id, emitter_id=ID, emitted=count).to_tlv(),
+            routing_key=routing,
+        )
 
     def _forward_abort(self, client_id):
         routing = f"join_{crc32(client_id.encode('utf-8')) % JOIN_AMOUNT}"
         self.output_exchange.send(
-            partial_results.ClientAborted(client_id).to_tlv(), routing_key=routing)
+            partial_results.ClientAborted(client_id).to_tlv(), routing_key=routing
+        )
 
     def handle_sigterm(self, signum, frame):
-        self.input_exchange.add_callback_threadsafe(
-            self.input_exchange.stop_consuming
-        )
+        self.input_exchange.add_callback_threadsafe(self.input_exchange.stop_consuming)
 
     def start(self):
         self.input_exchange.start_consuming(self.process_message)

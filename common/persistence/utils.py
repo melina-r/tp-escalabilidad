@@ -1,4 +1,3 @@
-
 import os
 
 
@@ -12,4 +11,3 @@ def fsync_dir(dir_path: str) -> None:
         os.fsync(dir_fd)
     finally:
         os.close(dir_fd)
-
