@@ -114,7 +114,7 @@ Docker montado en `/state`) para que sobreviva al reemplazo del contenedor.
 
 - `heartbeat.py`: inicia y detiene un responder UDP `PONG`; el puerto se
   configura con `HEARTBEAT_PORT` (por defecto, `9500`).
-- `logger.py`: `setup_logging()` configura el logging común con formato y
+- `logger.py`: `setup_logging(service)` configura el logging común con formato y
   niveles por severidad.
 
 ## Pruebas

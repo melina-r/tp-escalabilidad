@@ -8,7 +8,7 @@ class ColorFormatter(logging.Formatter):
     RED = "\x1b[31;20m"
     BOLD_RED = "\x1b[31;1m"
     RESET = "\x1b[0m"
-    FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
+    FORMAT = "%(asctime)s | %(levelname)-8s | %(service)s | %(message)s"
 
     FORMATS = {
         logging.DEBUG: GREY + FORMAT + RESET,
@@ -18,13 +18,19 @@ class ColorFormatter(logging.Formatter):
         logging.CRITICAL: BOLD_RED + FORMAT + RESET,
     }
 
+    def __init__(self, service):
+        super().__init__()
+        self.service = service
+
     def format(self, record):
         log_fmt = self.FORMATS.get(record.levelno)
-        formatter = logging.Formatter(log_fmt, datefmt="%H:%M:%S")
+        formatter = logging.Formatter(
+            log_fmt, datefmt="%H:%M:%S", defaults={"service": self.service}
+        )
         return formatter.format(record)
 
 
-def setup_logging(level=logging.INFO):
+def setup_logging(service, level=logging.INFO):
     """Configura el logger raíz y silencia librerías ruidosas."""
     root_logger = logging.getLogger()
 
@@ -32,7 +38,7 @@ def setup_logging(level=logging.INFO):
     if not root_logger.handlers:
         root_logger.setLevel(level)
         handler = logging.StreamHandler()
-        handler.setFormatter(ColorFormatter())
+        handler.setFormatter(ColorFormatter(service))
         root_logger.addHandler(handler)
 
     # Silenciar logs ruidosos globalmente para todos los servicios

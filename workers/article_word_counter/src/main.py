@@ -50,14 +50,14 @@ class ArticleWordCounter:
         try:
             result = partial_results.from_bytes(body)
         except ValueError as e:
-            logging.error(f"Error parsing message: {e}")
+            logging.error("Invalid message, discarding: %s", e)
             ack()
             return
 
         if isinstance(result, partial_results.ClientAborted):
             self._forward_abort(result.client)
         elif isinstance(result, partial_results.EofResult):
-            logging.info(f"[ARTICLE_WC] EOF del cliente {result.client}")
+            logging.info("Received EOF from client %s", result.client)
             self._forward_eof(result)
         elif isinstance(result, partial_results.BatchResult):
             records = [
@@ -76,7 +76,9 @@ class ArticleWordCounter:
             ).to_tlv())
 
         else:
-            logging.error(f"Unknown message type: {type(result)}")
+            logging.error(
+                "Unexpected message type, discarding: %s", type(result).__name__
+            )
             ack()
             return
 
@@ -86,7 +88,7 @@ class ArticleWordCounter:
         self.data_output_exchange[self._target(client_id)].send(partial_results.ClientAborted(client_id).to_tlv())
 
     def handle_sigterm(self, signum, frame):
-        logging.info(f"[ARTICLE_WC] Señal {signum} recibida...")
+        logging.info("Received signal %s", signal.Signals(signum).name)
         self.input_queue.add_callback_threadsafe(self.input_queue.stop_consuming)
 
     def start(self):
@@ -99,10 +101,8 @@ class ArticleWordCounter:
 
 
 def main():
-    setup_logging()
-    logging.info(
-        "[ARTICLE_WC] Iniciado correctamente. Esperando conexiones/mensajes..."
-    )
+    setup_logging("ARTICLE_WORD_COUNTER")
+    logging.info("Started, waiting for messages")
     heartbeat.start()
     try:
         article_word_counter = ArticleWordCounter()
@@ -113,7 +113,7 @@ def main():
     finally:
         heartbeat.stop()
 
-    logging.info("[ARTICLE_WC] Proceso finalizado.")
+    logging.info("Finished")
     sys.exit(0)
 
 

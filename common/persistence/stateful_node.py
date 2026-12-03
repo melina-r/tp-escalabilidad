@@ -23,7 +23,6 @@ class StatefulNode:
 
     STATE_CLASS = None
     KEEP_LOG = False
-    LOG_TAG = "STATE"
 
     def __init__(self, state_dir):
         self.state_dir = state_dir
@@ -66,14 +65,12 @@ class StatefulNode:
             if not os.path.isdir(client_dir):
                 continue
             if os.path.exists(os.path.join(client_dir, FINISHED_FILE)):
-                logging.info(
-                    f"[{self.LOG_TAG}] Cliente {client_id} ya terminado, limpiando"
-                )
+                logging.info("Client %s already finished, cleaning up", client_id)
                 self.finished.add(client_id)
                 self._cleanup_client(client_dir)
                 continue
             _, state = self._client(client_id)
-            logging.info(f"[{self.LOG_TAG}] Cliente {client_id} recuperado: {state}")
+            logging.info("Client %s recovered: %s", client_id, state)
             if state.is_complete(self.upstream_amount):
                 self._finish_client(client_id)
 
@@ -101,7 +98,7 @@ class StatefulNode:
         descartar lo que llegue después."""
         self._forward_abort(client_id)
         self._close_client(client_id)
-        logging.info(f"[{self.LOG_TAG}] Cliente {client_id} abortado")
+        logging.info("Client %s aborted", client_id)
 
     def _close_client(self, client_id):
         """Cierra al cliente: escribe finished.bin, borra el resto y lo saca de la memoria."""
@@ -147,7 +144,7 @@ class StatefulNode:
         try:
             result = partial_results.from_bytes(body)
         except (ValueError, KeyError) as e:
-            logging.error(f"[{self.LOG_TAG}] Mensaje inválido, se descarta: {e}")
+            logging.error("Invalid message, discarding: %s", e)
             ack()
             return
 
@@ -160,7 +157,7 @@ class StatefulNode:
             result, (partial_results.BatchResult, partial_results.EofResult)
         ):
             logging.error(
-                f"[{self.LOG_TAG}] Tipo inesperado {type(result).__name__}, se descarta"
+                "Unexpected message type, discarding: %s", type(result).__name__
             )
             ack()
             return
@@ -172,7 +169,8 @@ class StatefulNode:
         record_id = self._record_id(result)
         if record_id is None:
             logging.error(
-                f"[{self.LOG_TAG}] Mensaje sin ID deduplicable del cliente {result.client}, se descarta"
+                "Message without deduplicable ID from client %s, discarding",
+                result.client,
             )
             ack()
             return

@@ -94,7 +94,7 @@ class WAL:
                 while read_record(file, file_size) is not None:
                     offset = file.tell()
             except CorruptRecordError as e:
-                logging.warning(f"Corrupted WAL {self.path}: {e}; truncating")
+                logging.warning("Corrupted WAL %s, truncating: %s", self.path, e)
 
             if offset < file_size:
                 file.truncate(offset)

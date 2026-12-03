@@ -30,7 +30,6 @@ TOP_AMOUNT = 20
 
 class Join(StatefulNode):
     STATE_CLASS = CountState
-    LOG_TAG = "JOIN"
 
     def __init__(self, input_queue=None, output_queue=None, state_dir=None):
         if input_queue is None and output_queue is None:
@@ -56,7 +55,7 @@ class Join(StatefulNode):
     def _emit(self, client_id, store, state):
         """SharedWords y Top20, con orden total e IDs fijos:
         si se repite tras una caída salen los mismos mensajes."""
-        logging.info(f"[JOIN] flushing {len(state.words)} words for client {client_id}")
+        logging.info("Flushing %d words for client %s", len(state.words), client_id)
         shared = sorted(
             word for word, (_, en, fr) in state.words.items() if en > 0 and fr > 0
         )
@@ -79,7 +78,7 @@ class Join(StatefulNode):
         )
 
     def handle_sigterm(self, signum, frame):
-        logging.info(f"[JOIN] Señal {signum} recibida. Deteniendo servicios...")
+        logging.info("Received signal %s", signal.Signals(signum).name)
         self.input_queue.add_callback_threadsafe(self.input_queue.stop_consuming)
 
     def start(self):
@@ -89,7 +88,7 @@ class Join(StatefulNode):
 
 
 def main():
-    setup_logging()
+    setup_logging(f"JOIN_{ID}")
     join = Join()
     signal.signal(signal.SIGTERM, join.handle_sigterm)
     signal.signal(signal.SIGINT, join.handle_sigterm)

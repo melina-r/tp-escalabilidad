@@ -121,7 +121,6 @@ class MeanState:
 class MeanAggregation(StatefulNode):
     STATE_CLASS = MeanState
     KEEP_LOG = True  # la emisión final relee los artículos de 2021 en adelante
-    LOG_TAG = "MEAN_AGG"
 
     def __init__(self, input_exchange=None, output_queue=None, state_dir=None):
         self.input_exchange = (
@@ -158,7 +157,7 @@ class MeanAggregation(StatefulNode):
             emitted = self._emit_long_articles(client_id, store, state.sum / state.n)
         else:
             logging.warning(
-                f"[MEAN_AGG] Client {client_id} without articles before 2020 - undefined mean"
+                "Client %s has no historical articles, mean is undefined", client_id
             )
         self.output_queue.send(
             partial_results.EofResult(
@@ -211,7 +210,7 @@ class MeanAggregation(StatefulNode):
 
 
 def main():
-    setup_logging()
+    setup_logging(f"MEAN_AGGREGATION_{ID}")
     aggregation_filter = MeanAggregation()
     signal.signal(signal.SIGTERM, aggregation_filter.handle_sigterm)
     signal.signal(signal.SIGINT, aggregation_filter.handle_sigterm)

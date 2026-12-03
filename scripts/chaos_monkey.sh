@@ -4,14 +4,14 @@
 INTERVAL=${CHAOS_INTERVAL:-10}
 EXCLUDE="rabbitmq|monitor|client"
 
-echo "[CHAOS] Intrvalo: ${INTERVAL}s | Excluidos: ${EXCLUDE}"
+echo "$(date +%T) | INFO     | CHAOS | Interval: ${INTERVAL}s, excluded: ${EXCLUDE}"
 
 while true; do
     target=$(docker ps \
         --filter "label=com.docker.compose.project=tp-escalabilidad" \
         --format "{{.Names}}" | grep -vE "${EXCLUDE}" | shuf -n 1)
     if [ -n "$target" ]; then
-        echo "[CHAOS] $(date +%T) Matando $target"
+        echo "$(date +%T) | INFO     | CHAOS | Killing $target"
         docker kill $target >/dev/null
     fi
     sleep $INTERVAL

@@ -33,7 +33,7 @@ def _wake_responder():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as waker:
         sent = waker.sendto(b"STOP", ("127.0.0.1", HEARTBEAT_PORT))
         if sent != len(b"STOP"):
-            logging.warning("Heartbeat: no se pudo despertar al responder")
+            logging.warning("Could not wake heartbeat responder")
 
 
 _socket = None
@@ -46,7 +46,7 @@ def start():
     _running = True
     _thread = threading.Thread(target=_responder_loop, args=(_socket,), daemon=True)
     _thread.start()
-    logging.info(f"Heartbeat responder listening on UDP port {HEARTBEAT_PORT}")
+    logging.info("Heartbeat responder listening on UDP port %d", HEARTBEAT_PORT)
 
 
 def stop():
@@ -56,7 +56,7 @@ def stop():
         try:
             _wake_responder()
         except OSError:
-            logging.exception("Heartbeat: error al despertar al responder")
+            logging.exception("Error waking heartbeat responder")
         _thread.join(timeout=1.0)
         _thread = None
     if _socket:
