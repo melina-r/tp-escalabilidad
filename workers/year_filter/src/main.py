@@ -81,11 +81,11 @@ class YearFilter:
             forwarded.append(article)
         if before2020:
             batch_id = f"{input_result.batch_id}.0"
-            self.output_queue.send(BatchResult(input_result.client, before2020, batch_id, emitter_id=ID).to_tlv())
+            self.output_queue.send(BatchResult(input_result.client, before2020, batch_id, emitter_id=ID, stage="year_filter").to_tlv())
             self._emitted.setdefault(input_result.client, {}).setdefault("out", set()).add(batch_id)
         if forwarded:
             batch_id = f"{input_result.batch_id}.1"
-            self.next_step_queue.send(BatchResult(input_result.client, forwarded, batch_id, emitter_id=ID).to_tlv())
+            self.next_step_queue.send(BatchResult(input_result.client, forwarded, batch_id, emitter_id=ID, stage="year_filter").to_tlv())
             self._emitted.setdefault(input_result.client, {}).setdefault("next", set()).add(batch_id)
         ack()
 

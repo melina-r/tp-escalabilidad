@@ -169,7 +169,7 @@ class MeanAggregation(StatefulNode):
 
     def _send_batch(self, client_id, items, index):
         self.output_queue.send(
-            partial_results.BatchResult(client_id, items, f"mean_agg_{ID}/{index}", emitter_id=ID).to_tlv()
+            partial_results.BatchResult(client_id, items, f"mean_agg_{ID}/{index}", emitter_id=ID, stage="mean_aggregation").to_tlv()
         )
 
     def handle_sigterm(self, signum, frame):

@@ -61,16 +61,23 @@ class ClientState:
         self.store.recover(_NoState())
         self.eofs = set()
         self.results = 0
-        for record_id, _ in self.store.iter_log():
-            self._count(record_id)
+        self.expected = {}
+        self.received = {} 
+        for record_id, payload in self.store.iter_log():
+            self._count(record_id, payload)
         self.dropped = False
         # Protege lo de arriba y despierta al emisor de la sesión.
         self.cond = threading.Condition()
 
-    def _count(self, record_id):
+
+    def _count(self, record_id, payload):
         if record_id.startswith(EOF_PREFIX):
             self.eofs.add(record_id)
+            _, stage, emitter = record_id.split("/", 2)
+            self.expected[(stage, int(emitter))] = int(payload)
         else:
+            _, stage, emitter, bid = record_id.split("/", 3)
+            self.received.setdefault((stage, int(emitter)), set()).add(bid)
             self.results += 1
 
     def _log(self, record_id, payload):
@@ -78,20 +85,22 @@ class ClientState:
             if self.dropped or self.store.is_processed(record_id):
                 return
             self.store.log(record_id, payload)
-            self._count(record_id)
+            self._count(record_id, payload)
             self.cond.notify_all()
 
-    def add_batch(self, batch_id, payload):
-        self._log(batch_id, payload)
+    def add_batch(self, stage, emitter_id, batch_id, payload):
+        self._log(f"b/{stage}/{emitter_id}/{batch_id}", payload)
 
-    def add_eof(self, stage, emitter_id):
-        self._log(f"{EOF_PREFIX}{stage}/{emitter_id}", b"")
+    def add_eof(self, stage, emitter_id, emitted):
+        self._log(f"{EOF_PREFIX}{stage}/{emitter_id}", str(emitted or 0).encode())
 
     def records(self):
         return self.results + len(self.eofs)
 
     def complete(self):
-        return len(self.eofs) >= QUERY_COUNT
+        if len(self.eofs) < QUERY_COUNT:
+            return False
+        return all(len(self.received.get((stage, emitter), set())) >= expected for (stage, emitter), expected in self.expected.items())
 
     def drop(self):
         with self.cond:
@@ -317,13 +326,13 @@ def consume_result(message, ack, seen):
         pass
     elif payload is None:
         # Los emitter_id se repiten entre etapas: se cuenta (etapa, emisor).
-        client.add_eof(result.stage, result.emitter_id)
+        client.add_eof(result.stage, result.emitter_id, result.emitted)
         logging.info(
             f"[GATEWAY] Received EOF from {result.stage}/{result.emitter_id}. "
             f"EOFs: {len(client.eofs)}/{QUERY_COUNT}"
         )
     else:
-        client.add_batch(batch_id, payload)
+        client.add_batch(result.stage, result.emitter_id, batch_id, payload)
     ack()
 
 
