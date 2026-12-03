@@ -8,6 +8,7 @@ from common.persistence.count_state import CountState
 from common.persistence.stateful_node import StatefulNode
 from common.protocol.partial_results import (
     BatchResult,
+    ClientAborted,
     EofResult,
     SharedWord,
     Top20,
@@ -67,6 +68,9 @@ class Join(StatefulNode):
         for i, item in enumerate(results):
             self.output_queue.send(BatchResult(client_id, [item], f"join_{ID}/{i}", emitter_id=ID, stage="join").to_tlv())
         self.output_queue.send(EofResult(client_id, emitter_id=ID, emitted=len(results), stage="join").to_tlv())
+
+    def _propagate_abort(self, client_id):
+        self.output_queue.send(ClientAborted(client_id).to_tlv())
 
     def handle_sigterm(self, signum, frame):
         logging.info(f"[JOIN] Señal {signum} recibida. Deteniendo servicios...")

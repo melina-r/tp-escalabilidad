@@ -103,3 +103,16 @@ class EofTokenBarrier:
             return
 
         self.input_queue.send(eof.to_tlv())
+
+    def on_abort(self, abort, on_client_aborted):
+        """Un ClientAborted circula como el EOF: cada replica lo ve una vez, limpia
+        su estado del cliente y la última en verlo invoca on_client_aborted, que debe
+        reenviarlo a las salidas"""
+        abort.seen.add(self.replica_id)
+        self._pending.pop(abort.client, None)
+        self._finished.pop(abort.client, None)
+        self._save_state()
+        if len(abort.seen) >= self.replica_amount:
+            on_client_aborted(abort.client)
+            return
+        self.input_queue.send(abort.to_tlv())

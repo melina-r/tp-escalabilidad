@@ -68,11 +68,19 @@ class WordCleaner:
                 self.output_word_counter.send(payload)
                 self.output_article_counter.send(payload)
                 self._emitted.setdefault(result.client, set()).add(batch_id)
+        elif isinstance(result, partial_results.ClientAborted):
+            self._emitted.pop(result.client, None)
+            self.eof_barrier.on_abort(result, self._propagate_abort)
         else:
             logging.error(f"Unknown message type: {type(result)}")
             ack()
             return
         ack()
+
+    def _propagate_abort(self, client_id):
+        abort = partial_results.ClientAborted(client_id).to_tlv()
+        self.output_word_counter.send(abort)
+        self.output_article_counter.send(abort)
 
     def _forward_eof(self, client_id):
         n = len(self._emitted.pop(client_id, ()))

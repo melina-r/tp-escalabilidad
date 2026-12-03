@@ -160,8 +160,12 @@ def test_kill_after_emit_before_finished_reemits_same_messages(tmp_path):
     assert second.finished == {"client_1"}
 
 
-def test_restart_after_finished_does_not_emit_again(tmp_path):
-    _crash(_run(tmp_path, MESSAGES))
-    second = _run(tmp_path, MESSAGES)  # todo redelivered
-    assert second.output_queue.sent_bytes == []
+def test_restart_after_finished_reemits_identically(tmp_path):
+    # El estado se purga al terminar: todo redelivered reprocesa y re-emite
+    # los mismos mensajes (los deduplica el downstream).
+    first = _run(tmp_path, MESSAGES)
+    expected = list(first.output_queue.sent_bytes)
+    _crash(first)
+    second = _run(tmp_path, MESSAGES)
+    assert second.output_queue.sent_bytes == expected
     assert second.finished == {"client_1"}

@@ -287,18 +287,26 @@ class LongArticle(PartialResult):
 
 class ClientAborted(PartialResult):
     """El cliente murió sin EOF: cada etapa descarta su estado y reenvia."""
-    def __init__(self, client):
+    def __init__(self, client, seen=()):
         super().__init__(client)
+        self.seen = set(seen)
 
     def to_tlv(self):
+        fields = [(FieldType.CLIENT_ID, self.client)]
+        fields.extend((FieldType.REPLICA_ID, r) for r in self.seen)
         return serialize_result(
-            TypeResult.CLIENT_ABORTED, [(FieldType.CLIENT_ID, self.client)]
+            TypeResult.CLIENT_ABORTED, fields
         )
     
     @staticmethod
     def from_bytes(data):
         fields = deserialize_result(data, TypeResult.CLIENT_ABORTED)
-        return ClientAborted(dict(fields)[FieldType.CLIENT_ID])
+        values = dict(fields)
+        seen = []
+        for field_type, value in fields:
+            if field_type == FieldType.REPLICA_ID:
+                seen.append(value)
+        return ClientAborted(values[FieldType.CLIENT_ID], seen)
 
 
 class CleanedWords(PartialResult):

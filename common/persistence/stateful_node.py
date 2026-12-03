@@ -1,13 +1,12 @@
 import logging
 import os
+import shutil
 
 from common.protocol import partial_results
 
-from .atomic import atomic_write
 from .state_store import StateStore
 from .utils import fsync_dir
 
-FINISHED_FILE = "finished.bin"
 EOF_RECORD_PREFIX = "eof/"
 
 
@@ -19,7 +18,7 @@ class StatefulNode:
     """Esqueleto de un nodo stateful con persistencia por cliente.
 
     Fija el orden de las operaciones (descartar -> aplicar -> persistir -> ack,
-    y emitir -> finished.bin -> limpiar al terminar)."""
+    y emitir -> limpiar al terminar)."""
 
     STATE_CLASS = None
     KEEP_LOG = False
@@ -46,26 +45,22 @@ class StatefulNode:
     def _emit(self, client_id, store, state):
         raise NotImplementedError
 
+    def _propagate_abort(self, client_id):
+        """Reenvía el ClientAborted por las salidas del nodo."""
+        raise NotImplementedError
+
     def _recover_clients(self):
         """Recorre state_dir antes de consumir.
 
-        - Con finished.bin: el cliente ya emitió. Se recuerda como terminado
-          (sus mensajes redelivered se descartan) y se borra el resto de su
-          estado, por si se cayó entre el ack del último EOF y la limpieza.
-        - Sin finished.bin: se recupera. Si ya tiene todos los EOF, se cayó
-          entre loguear el último EOF y escribir finished.bin; ese EOF va a
-          volver como duplicado y descartarse, así que hay que terminarlo acá.
+        Recupera cada cliente que quedó a medias. Si ya tiene todos los EOF,
+        se cayó entre loguear el último EOF y la limpieza; ese EOF va a
+        volver como duplicado y descartarse, así que hay que terminarlo acá.
         """
         if not os.path.isdir(self.state_dir):
             return
         for client_id in os.listdir(self.state_dir):
             client_dir = os.path.join(self.state_dir, client_id)
             if not os.path.isdir(client_dir):
-                continue
-            if os.path.exists(os.path.join(client_dir, FINISHED_FILE)):
-                logging.info(f"[{self.LOG_TAG}] Cliente {client_id} ya terminado, limpiando")
-                self.finished.add(client_id)
-                self._cleanup_client(client_dir)
                 continue
             _, state = self._client(client_id)
             logging.info(f"[{self.LOG_TAG}] Cliente {client_id} recuperado: {state}")
@@ -74,15 +69,25 @@ class StatefulNode:
 
     @staticmethod
     def _cleanup_client(client_dir):
-        """Borra todo el estado del cliente salvo finished.bin."""
-        for name in os.listdir(client_dir):
-            if name != FINISHED_FILE:
-                os.remove(os.path.join(client_dir, name))
-        fsync_dir(client_dir)
+        """Borra el directorio completo del cliente."""
+        shutil.rmtree(client_dir, ignore_errors=True)
+        fsync_dir(os.path.dirname(client_dir))
+
+    def _abort_client(self, client_id):
+        """Descarta todo el estado del cliente abortado."""
+        entry = self.clients.pop(client_id, None)
+        if entry is not None:
+            entry[0].close()
+        self.finished.discard(client_id)
+        self.pending.pop(client_id, None)
+        shutil.rmtree(os.path.join(self.state_dir, client_id), ignore_errors=True)
+        fsync_dir(self.state_dir)
 
     def _finish_client(self, client_id):
-        """Emite el resultado del cliente y lo cierra: emitir -> finished.bin ->
-        borrar el resto. El ack del último EOF lo hace process_message después."""
+        """Emite el resultado del cliente y lo cierra: emitir -> borrar todo.
+        Si se cae en el medio, el recovery re-emite con los mismos IDs y el
+        downstream los deduplica. El ack del último EOF lo hace
+        process_message después."""
         if client_id in self.finished or client_id not in self.clients:
             return
 
@@ -90,7 +95,6 @@ class StatefulNode:
         self._emit(client_id, store, state)
 
         client_dir = os.path.join(self.state_dir, client_id)
-        atomic_write(os.path.join(client_dir, FINISHED_FILE), b"")
         self.finished.add(client_id)
         store.close()
         self._cleanup_client(client_dir)
@@ -132,7 +136,12 @@ class StatefulNode:
             ack()
             return
 
-        # shortcut: ClientAborted se descarta sin limpiar el estado del cliente; TODO
+        if isinstance(result, partial_results.ClientAborted):
+            self._abort_client(result.client)
+            self._propagate_abort(result.client)
+            ack()
+            return
+
         if not isinstance(result, (partial_results.BatchResult, partial_results.EofResult)):
             logging.error(f"[{self.LOG_TAG}] Tipo inesperado {type(result).__name__}, se descarta")
             ack()

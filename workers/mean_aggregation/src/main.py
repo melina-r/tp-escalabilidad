@@ -172,6 +172,9 @@ class MeanAggregation(StatefulNode):
             partial_results.BatchResult(client_id, items, f"mean_agg_{ID}/{index}", emitter_id=ID, stage="mean_aggregation").to_tlv()
         )
 
+    def _propagate_abort(self, client_id):
+        self.output_queue.send(partial_results.ClientAborted(client_id).to_tlv())
+
     def handle_sigterm(self, signum, frame):
         self.input_exchange.add_callback_threadsafe(
             self.input_exchange.stop_consuming

@@ -7,6 +7,7 @@ from common.protocol.partial_results import (
     Article,
     BatchResult,
     Before2020En,
+    ClientAborted,
     EofResult,
     from_bytes,
 )
@@ -42,6 +43,11 @@ class YearFilter:
         self.output_queue.send(EofResult(client_id, emitter_id=ID, emitted=len(counts.get("out", ())), stage="year_filter").to_tlv())
         self.next_step_queue.send(EofResult(client_id, emitter_id=ID, emitted=len(counts.get("next", ())), stage="year_filter").to_tlv())
 
+    def _propagate_abort(self, client_id):
+        abort = ClientAborted(client_id).to_tlv()
+        self.output_queue.send(abort)
+        self.next_step_queue.send(abort)
+
     def process_data_message(self, message, ack, nack):
         try:
             input_result = from_bytes(message)
@@ -52,6 +58,12 @@ class YearFilter:
 
         if isinstance(input_result, EofResult):
             self.eof_barrier.on_token(input_result, self._finish_client)
+            ack()
+            return
+
+        if isinstance(input_result, ClientAborted):
+            self._emitted.pop(input_result.client, None)
+            self.eof_barrier.on_abort(input_result, self._propagate_abort)
             ack()
             return
 

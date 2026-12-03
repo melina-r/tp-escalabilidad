@@ -44,6 +44,11 @@ class WordCounter:
             eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=len(batches.get(target, set()))).to_tlv()
             data_output_exchange.send(eof)
 
+    def _propagate_abort(self, client_id):
+        abort = partial_results.ClientAborted(client_id).to_tlv()
+        for exchange in self.data_output_exchange:
+            exchange.send(abort)
+
     def process_data_message(self, body, ack, nack):
         try:
             result = partial_results.from_bytes(body)
@@ -73,6 +78,9 @@ class WordCounter:
                 self.data_output_exchange[target].send(
                     partial_results.BatchResult(result.client, items, batch_id, emitter_id=ID).to_tlv())
                 self._emitted.setdefault(result.client, {}).setdefault(target, set()).add(batch_id)
+        elif isinstance(result, partial_results.ClientAborted):
+            self._emitted.pop(result.client, None)
+            self.eof_barrier.on_abort(result, self._propagate_abort)
         else:
             logging.error(f"Unknown message type: {type(result)}")
             ack()

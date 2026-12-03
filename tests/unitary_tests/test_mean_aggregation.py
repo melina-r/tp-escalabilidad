@@ -306,17 +306,17 @@ def test_startup_recovers_unfinished_client(tmp_path):
     store.close()
 
 
-def test_startup_marks_finished_and_cleans_up(tmp_path):
+def test_startup_ignores_stale_finished_marker(tmp_path):
+    # finished.bin ya no se usa: un marcador viejo no deduplica, el cliente
+    # se recupera como uno incompleto más.
     _log_one_batch(tmp_path)
     client_dir = tmp_path / "client_1"
-    (client_dir / "snapshot.bin").write_bytes(b"viejo")
-    (client_dir / "snapshot.bin.tmp").write_bytes(b"basura")
     (client_dir / "finished.bin").write_bytes(b"")
 
     worker = _new_worker(tmp_path)
-    assert worker.finished == {"client_1"}
-    assert "client_1" not in worker.clients
-    assert sorted(p.name for p in client_dir.iterdir()) == ["finished.bin"]
+    assert worker.finished == set()
+    assert "client_1" in worker.clients
+    _crash(worker)
 
 
 def test_startup_ignores_loose_files(tmp_path):
@@ -425,7 +425,7 @@ def test_emits_in_batches_with_fixed_ids(tmp_path, monkeypatch):
     assert isinstance(eof, EofResult) and eof.emitter_id == 0
 
 
-def test_finish_leaves_only_finished_marker(tmp_path):
+def test_finish_removes_client_dir(tmp_path):
     worker = _new_worker(tmp_path)
     _process(worker, _batch("b/0", ArticleWordCount("client_1", "a1", 100, 2019)))
     _process(worker, _eof(0))
@@ -433,7 +433,7 @@ def test_finish_leaves_only_finished_marker(tmp_path):
 
     assert worker.finished == {"client_1"}
     assert "client_1" not in worker.clients
-    assert sorted(p.name for p in (tmp_path / "client_1").iterdir()) == ["finished.bin"]
+    assert not (tmp_path / "client_1").exists()
 
 
 MESSAGES = [
@@ -467,14 +467,14 @@ def test_kill_mid_client_matches_uninterrupted_run(tmp_path, monkeypatch):
     assert second.output_queue.sent_bytes == expected
 
 
-def test_crash_before_finished_marker_reemits_identically(tmp_path, monkeypatch):
-    def fail(path, data):
-        raise OSError("caida antes de finished.bin")
+def test_crash_before_cleanup_reemits_identically(tmp_path, monkeypatch):
+    def fail(*args):
+        raise OSError("caida antes de limpiar el estado")
 
     worker = _new_worker(tmp_path)
     for body in MESSAGES[:-1]:
         _process(worker, body)
-    monkeypatch.setattr("common.persistence.stateful_node.atomic_write", fail)
+    monkeypatch.setattr("common.persistence.stateful_node.StatefulNode._cleanup_client", staticmethod(fail))
     handler = FakeAckHandler()
     with pytest.raises(OSError):
         worker.process_message(MESSAGES[-1], handler.ack, handler.nack)
