@@ -29,8 +29,8 @@ class CountState:
             if result.emitted is not None:
                 self.expected[result.emitter_id] = result.emitted
             return
-        if result.emitter_id >= 0:
-            self.received[result.emitter_id] = self.received.get(result.emitter_id, 0) + 1
+        if result.emitter_id >= 0 and result.batch_id is not None:
+            self.received.setdefault(result.emitter_id, set()).add(result.batch_id)
         for item in result.results:
             total = self.words.setdefault(item.word, [0, 0, 0])
             total[0] += item.count
@@ -40,7 +40,7 @@ class CountState:
     def is_complete(self, upstream_amount):
         if len(self.eof_emitters) < upstream_amount:
             return False
-        return all(self.received.get(e, 0) >= n for e, n in self.expected.items())
+        return all(len(self.received.get(e, ())) >= n for e, n in self.expected.items())
 
     def __str__(self):
         return f"words={len(self.words)} eofs={sorted(self.eof_emitters)}"
@@ -53,8 +53,11 @@ class CountState:
         for e, n in self.expected.items():
             parts.append(HEADER.pack(e) + HEADER.pack(n))
         parts.append(HEADER.pack(len(self.received)))
-        for e, n in self.received.items():
-            parts.append(HEADER.pack(e) + HEADER.pack(n))
+        for e, ids in self.received.items():
+            parts.append(HEADER.pack(e) + HEADER.pack(len(ids)))
+            for id in ids:
+                encoded = id.encode("utf-8")
+                parts.append(HEADER.pack(len(encoded)) + encoded)
         parts.append(HEADER.pack(len(self.words)))
         for word, counts in self.words.items():
             encoded = word.encode("utf-8")
@@ -81,8 +84,15 @@ class CountState:
             expected[e] = n
         received = {}
         for _ in range(take(HEADER)[0]):
-            e, n = take(HEADER)[0], take(HEADER)[0]
-            received[e] = n
+            e = take(HEADER)[0]
+            ids = set()
+            for _ in range(take(HEADER)[0]):
+                (length,) = take(HEADER)
+                if pos + length > len(data):
+                    raise CorruptRecordError(f"count state id past end at {pos}")
+                ids.add(data[pos:pos + length].decode("utf-8"))
+                pos += length
+            received[e] = ids
         words = {}
         for _ in range(take(HEADER)[0]):
             (length,) = take(HEADER)

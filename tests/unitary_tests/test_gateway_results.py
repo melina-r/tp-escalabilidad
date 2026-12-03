@@ -51,7 +51,8 @@ def _crash(gateway, seen):
 
 
 def _payloads(client):
-    return [i for i, _ in client.store.iter_log() if not i.startswith("eof/")]
+    """Los batch ids que quedaron en el outbox (record id b/{stage}/{emitter}/{bid})."""
+    return [i.split("/", 3)[3] for i, _ in client.store.iter_log() if not i.startswith("eof/")]
 
 
 def _batch(batch_id, *items):
