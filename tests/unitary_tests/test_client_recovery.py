@@ -296,3 +296,21 @@ def test_missing_dataset_fails_instead_of_retrying(env):
     env.state.run["input_file"] = "no-existe.parquet"
     with pytest.raises(OSError):
         client.run()
+
+
+def test_aborted_run_starts_over_with_a_new_id(env, monkeypatch):
+    client = env.client()
+    old = env.state.run["run_id"]
+    # Subió todo y tenía un resultado cuando el gateway lo dio por perdido.
+    env.state.run.update(batch_size=2, next_seq=BATCHES, uploaded=True)
+    env.state.save()
+    env.state.add_results([[3, ["viejo"]]])
+    path = env.gateway.module._aborted_path(old)
+    os.makedirs(os.path.dirname(path))
+    open(path, "wb").close()
+
+    client.run()
+    assert os.listdir(env.gateway_state_dir) == [old]
+    os.remove(path)
+    os.rmdir(os.path.dirname(path))
+    env.assert_exactly_once()

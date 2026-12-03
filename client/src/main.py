@@ -304,8 +304,8 @@ class Client:
     def run(self):
         """Corre (o retoma) hasta tener los CSV y que el gateway confirme que olvidó
         la corrida. Reconecta las veces que haga falta."""
-        run = self.state.run
         while not self.closed:
+            run = self.state.run
             try:
                 if not run["done"]:
                     self._run_session()
@@ -322,6 +322,11 @@ class Client:
                     return
                 logging.warning("Conexión con el gateway perdida (%s), reintentando", e)
                 time.sleep(RECONNECT_DELAY)
+            except ext.RunAborted:
+                logging.warning("El gateway abortó la ejecución %s, empieza otra", run["run_id"])
+                state_dir = os.path.dirname(self.state.run_path)
+                self.state.clear()
+                self.state = RunState(state_dir, run["input_file"])
             finally:
                 self._close_socket()
 

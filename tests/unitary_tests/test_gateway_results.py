@@ -2,6 +2,7 @@ import importlib
 import os
 import socket
 import sys
+import threading
 import uuid
 
 import pytest
@@ -274,3 +275,177 @@ def test_each_client_message_is_one_batch_with_the_clients_seq(gateway, pair, mo
     assert (batch.batch_id, len(batch.results)) == ("gateway/7", 2)
     assert isinstance(eof, EofResult)
     assert [ext.recv_msg(client) for _ in range(2)] == [(ext.MsgType.ACK, None)] * 2
+
+
+@pytest.fixture
+def aborts(gateway, monkeypatch):
+    """Timers que se disparan a mano y cola que registra los aborts publicados."""
+    class Aborts:
+        fail = False
+
+        def run(self):
+            pending, self.timers = self.timers, []
+            for function, args in pending:
+                function(*args)
+
+    aborts = Aborts()
+    aborts.published = []
+    aborts.timers = []
+
+    class FakeQueue:
+        def __init__(self, host, name):
+            pass
+
+        def send(self, data):
+            if aborts.fail:
+                raise OSError("rabbit caído")
+            aborts.published.append(partial_results.from_bytes(data).client)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(gateway, "MessageMiddlewareQueueRabbitMQ", FakeQueue)
+    monkeypatch.setattr(
+        gateway, "_start_timer", lambda delay, f, *args: aborts.timers.append((f, args))
+    )
+    monkeypatch.setattr(gateway.signal, "signal", lambda *args: None)
+    return aborts
+
+
+def _lose(gateway, seen, sessions, session=None):
+    client = seen[CLIENT]
+    gateway.on_connection_lost(CLIENT, client, session or client.session, sessions, seen)
+
+
+def _marker(gateway):
+    with open(gateway._aborted_path(CLIENT), "rb") as file:
+        return file.read()
+
+
+def test_abort_after_grace_and_late_hello_is_rejected(gateway, pair, aborts):
+    seen, _, feed = _known(gateway)
+    sessions = {}
+    _feed_three_batches(feed)
+    _open(gateway, pair, seen, sessions, received=3)
+    _lose(gateway, seen, sessions)
+    assert aborts.published == [] and CLIENT in seen  # todavía en grace
+    aborts.run()
+    assert aborts.published == [CLIENT] and seen == {} and sessions == {}
+    assert os.listdir(os.path.dirname(gateway._aborted_path(CLIENT))) == [gateway.ABORTED_FILE]
+    assert _marker(gateway) == gateway.ABORT_DONE
+    # Ni un reinicio lo revive.
+    assert gateway.recover_clients() == {}
+    gateway.resume_aborts({}, {})
+    assert aborts.timers == []
+
+    client, server = socket.socketpair()
+    with client, server:
+        gateway.ext.send_msg(client, gateway.ext.MsgType.HELLO, CLIENT)
+        assert gateway.open_session(server, {}, seen) is None
+        assert gateway.ext.recv_msg(client)[0] == gateway.ext.MsgType.ABORTED
+
+
+@pytest.mark.parametrize("lost_first", [True, False])
+def test_hello_within_grace_prevents_abort(gateway, pair, aborts, lost_first):
+    seen, _, _ = _known(gateway)
+    sessions = {}
+    _open(gateway, pair, seen, sessions)
+    old = seen[CLIENT].session
+    if lost_first:
+        _lose(gateway, seen, sessions)
+    other = socket.socketpair()
+    try:
+        _open(gateway, other, seen, sessions)
+        if not lost_first:
+            _lose(gateway, seen, sessions, old)  # aviso atrasado de la sesión vieja
+        aborts.run()
+        assert aborts.published == [] and CLIENT in seen
+    finally:
+        for sock in other:
+            sock.close()
+
+
+def test_client_lost_after_uploading_is_aborted(gateway, pair, aborts):
+    seen, _, _ = _known(gateway)
+    sessions = {}
+    _open(gateway, pair, seen, sessions)
+    lost_args = (CLIENT, seen[CLIENT], seen[CLIENT].session, sessions, seen)
+    watcher = threading.Thread(target=gateway.watch_session, args=(lost_args,), daemon=True)
+    watcher.start()
+    watcher.join(0.1)
+    assert watcher.is_alive() and aborts.timers == []  # sigue conectado
+    pair[0].close()
+    watcher.join(5)
+    aborts.run()
+    assert aborts.published == [CLIENT] and seen == {}
+
+
+def test_done_within_grace_is_not_aborted(gateway, pair, aborts):
+    seen, _, feed = _known(gateway)
+    _feed_eofs(feed)
+    _open(gateway, pair, seen)
+    assert _read_words(gateway, pair[0]) == []
+    _lose(gateway, seen, {})
+    other = socket.socketpair()
+    try:
+        assert _open(gateway, other, seen, done=True) is None
+    finally:
+        for sock in other:
+            sock.close()
+    aborts.run()
+    assert aborts.published == [] and os.listdir(gateway.STATE_DIR) == []
+
+
+def test_done_after_abort_is_acked(gateway, pair, aborts):
+    seen, _, _ = _known(gateway)
+    gateway.resume_aborts({}, seen)
+    aborts.run()
+    assert _open(gateway, pair, seen, done=True) is None
+    assert _marker(gateway) == gateway.ABORT_DONE
+
+
+def test_failed_publish_keeps_state_and_is_retried(gateway, pair, aborts):
+    seen, _, _ = _known(gateway)
+    _open(gateway, pair, seen)
+    _lose(gateway, seen, {})
+    aborts.fail = True
+    aborts.run()
+    assert CLIENT in seen and _marker(gateway) == gateway.ABORT_PENDING
+    aborts.fail = False
+    aborts.run()
+    assert aborts.published == [CLIENT] and seen == {}
+
+
+def test_crash_before_publishing_the_abort_is_resumed(gateway, pair, aborts):
+    seen, _, _ = _known(gateway)  # sin resultados
+    _open(gateway, pair, seen)
+    _lose(gateway, seen, {})
+    aborts.fail = True
+    aborts.run()
+    seen[CLIENT].store.close()
+    aborts.timers, aborts.fail = [], False
+
+    seen = gateway.recover_clients()
+    gateway.resume_aborts({}, seen)
+    aborts.run()
+    assert aborts.published == [CLIENT] and _marker(gateway) == gateway.ABORT_DONE
+
+
+def test_recovered_client_gets_grace(gateway, aborts):
+    seen, _, _ = _known(gateway)
+    gateway.resume_aborts({}, seen)
+    aborts.run()
+    assert aborts.published == [CLIENT] and seen == {}
+
+
+def test_request_reports_whether_the_upload_was_cut(gateway, pair, aborts):
+    client, server = pair
+    ext = gateway.ext
+    client.close()
+    assert gateway.handle_client_request(server, CLIENT) is True
+
+    client, server = socket.socketpair()
+    with client:
+        gateway.MessageMiddlewareQueueRabbitMQ.send = lambda self, data: None
+        ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
+        assert gateway.handle_client_request(server, CLIENT) is False
