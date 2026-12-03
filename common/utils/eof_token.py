@@ -20,15 +20,24 @@ conexiones distintas (que era el origen del bug con el exchange de control).
 IMPORTANTE: subir el prefetch o ackear antes de publicar rompe la garantía.
 """
 
-from common.protocol.partial_results import ClientAborted, EofResult
 import os
 import pickle
+
 from common.persistence.atomic import atomic_write
+from common.protocol.partial_results import ClientAborted, EofResult
 
 STATE_DIR = os.getenv("STATE_DIR")
 
+
 class EofTokenBarrier:
-    def __init__(self, replica_id, replica_amount, upstream_amount, input_queue, state_dir=STATE_DIR):
+    def __init__(
+        self,
+        replica_id,
+        replica_amount,
+        upstream_amount,
+        input_queue,
+        state_dir=STATE_DIR,
+    ):
         if replica_amount < 1:
             raise ValueError("replica_amount must be greater than zero")
         if upstream_amount < 1:
@@ -43,7 +52,8 @@ class EofTokenBarrier:
         self.input_queue = input_queue
         self.state_path = (
             os.path.join(state_dir, f"eof_barrier_{replica_id}.bin")
-            if state_dir else None
+            if state_dir
+            else None
         )
         state = self._load_state()
         self._pending = state.get("pending", {})
@@ -64,7 +74,11 @@ class EofTokenBarrier:
         if not self.state_path:
             return
         os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
-        data = {"pending": self._pending, "finished": self._finished, "aborted": self._aborted}
+        data = {
+            "pending": self._pending,
+            "finished": self._finished,
+            "aborted": self._aborted,
+        }
         if any(data.values()):
             atomic_write(self.state_path, pickle.dumps(data))
         elif os.path.exists(self.state_path):

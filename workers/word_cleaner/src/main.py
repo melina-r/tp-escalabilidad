@@ -3,13 +3,14 @@ import os
 import re
 import signal
 import sys
+
 from nltk.corpus import stopwords
 
 from common import middleware
 from common.protocol import partial_results
+from common.utils import heartbeat
 from common.utils.eof_token import EofTokenBarrier
 from common.utils.logger import setup_logging
-from common.utils import heartbeat
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
 INPUT_QUEUE = os.getenv("INPUT_QUEUE", "cleaner_input_queue")
@@ -17,23 +18,41 @@ OUTPUT_WORDS_QUEUE = os.getenv("OUTPUT_WORDS_QUEUE", "words_queue")
 OUTPUT_ARTICLES_QUEUE = os.getenv("OUTPUT_ARTICLES_QUEUE", "articles_queue")
 BATCH_SIZE = int(os.getenv("CLEANER_BATCH_SIZE", "100"))
 # From the notebook
-WORD_PATTERN = re.compile(r'\b\w+\b')
-NUMBER_PATTERN = re.compile(r'[+-]?((\d+\.?\d*)|(\.\d+))')
-STOP_WORDS = set(stopwords.words('english')) | set(stopwords.words('french'))
+WORD_PATTERN = re.compile(r"\b\w+\b")
+NUMBER_PATTERN = re.compile(r"[+-]?((\d+\.?\d*)|(\.\d+))")
+STOP_WORDS = set(stopwords.words("english")) | set(stopwords.words("french"))
 UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "4"))
 WORD_CLEANER_AMOUNT = int(os.getenv("WORD_CLEANER_AMOUNT", "1"))
 ID = int(os.getenv("ID", "0"))
+
 
 def extract_non_stopwords(abstract):
     words = WORD_PATTERN.findall(abstract.lower())
     return [w for w in words if w not in STOP_WORDS and not NUMBER_PATTERN.fullmatch(w)]
 
+
 class WordCleaner:
-    def __init__(self, input_queue=None, output_word_counter=None, output_article_counter=None):
-        self.input_queue =  middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE) if input_queue is None else input_queue
-        self.output_word_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_WORDS_QUEUE) if output_word_counter is None else output_word_counter
-        self.output_article_counter = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_ARTICLES_QUEUE) if output_article_counter is None else output_article_counter
-        self.eof_barrier = EofTokenBarrier(ID, WORD_CLEANER_AMOUNT, UPSTREAM_AMOUNT, self.input_queue)
+    def __init__(
+        self, input_queue=None, output_word_counter=None, output_article_counter=None
+    ):
+        self.input_queue = (
+            middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
+            if input_queue is None
+            else input_queue
+        )
+        self.output_word_counter = (
+            middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_WORDS_QUEUE)
+            if output_word_counter is None
+            else output_word_counter
+        )
+        self.output_article_counter = (
+            middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_ARTICLES_QUEUE)
+            if output_article_counter is None
+            else output_article_counter
+        )
+        self.eof_barrier = EofTokenBarrier(
+            ID, WORD_CLEANER_AMOUNT, UPSTREAM_AMOUNT, self.input_queue
+        )
         self._emitted = {}
 
     def process_data_message(self, body, ack, nack):
@@ -64,7 +83,7 @@ class WordCleaner:
                     continue
                 if article.in_language not in ["en", "fr"] or not article.abstract:
                     continue
-                year = int(article.date_modified.split('-')[0])
+                year = int(article.date_modified.split("-")[0])
                 words = extract_non_stopwords(article.abstract)
                 out = partial_results.CleanedWords(
                     article.client, article.in_language, article.url, year, words
@@ -110,10 +129,11 @@ class WordCleaner:
             self.output_article_counter.close()
 
 
-    
 def main():
     setup_logging()
-    logging.info("[WORD_CLEANER] Iniciado correctamente. Esperando conexiones/mensajes...")
+    logging.info(
+        "[WORD_CLEANER] Iniciado correctamente. Esperando conexiones/mensajes..."
+    )
     cleaner = WordCleaner()
     signal.signal(signal.SIGTERM, cleaner.handle_sigterm)
     signal.signal(signal.SIGINT, cleaner.handle_sigterm)
@@ -125,6 +145,7 @@ def main():
 
     logging.info("[WORD_CLEANER] Proceso finalizado.")
     sys.exit(0)
+
 
 if __name__ == "__main__":
     main()

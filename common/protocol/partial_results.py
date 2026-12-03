@@ -79,8 +79,16 @@ class EofResult(PartialResult):
     def from_bytes(data, client=None):
         fields = deserialize_result(data, TypeResult.EOF)
         values = dict(fields)
-        seen = [value for field_type, value in fields if field_type == FieldType.REPLICA_ID]
-        return EofResult(values[FieldType.CLIENT_ID], seen, values.get(FieldType.EMITTER_ID, -1), values.get(FieldType.EMITTED_COUNT), values.get(FieldType.STAGE))
+        seen = [
+            value for field_type, value in fields if field_type == FieldType.REPLICA_ID
+        ]
+        return EofResult(
+            values[FieldType.CLIENT_ID],
+            seen,
+            values.get(FieldType.EMITTER_ID, -1),
+            values.get(FieldType.EMITTED_COUNT),
+            values.get(FieldType.STAGE),
+        )
 
 
 class BatchResult(PartialResult):
@@ -101,7 +109,10 @@ class BatchResult(PartialResult):
         self.stage = stage
 
     def to_tlv(self):
-        fields = [(FieldType.CLIENT_ID, self.client), (FieldType.BATCH_ID, self.batch_id)]
+        fields = [
+            (FieldType.CLIENT_ID, self.client),
+            (FieldType.BATCH_ID, self.batch_id),
+        ]
         if self.emitter_id >= 0:
             fields.append((FieldType.EMITTER_ID, self.emitter_id))
         if self.stage is not None:
@@ -125,7 +136,13 @@ class BatchResult(PartialResult):
             if field_type == FieldType.BATCH_ITEM
         ]
         try:
-            return BatchResult(client, items, values.get(FieldType.BATCH_ID), values.get(FieldType.EMITTER_ID, -1), values.get(FieldType.STAGE))
+            return BatchResult(
+                client,
+                items,
+                values.get(FieldType.BATCH_ID),
+                values.get(FieldType.EMITTER_ID, -1),
+                values.get(FieldType.STAGE),
+            )
         except ValueError as error:
             raise ValueError("Invalid BatchResult items") from error
 
@@ -285,10 +302,12 @@ class LongArticle(PartialResult):
         except KeyError as error:
             raise ValueError("Missing required fields for LongArticle") from error
 
+
 class ClientAborted(PartialResult):
     """El gateway dio por perdido al cliente: cada etapa descarta su estado y reenvía.
 
     Circula como token igual que EofResult (ver `seen` ahí)."""
+
     def __init__(self, client, seen=()):
         super().__init__(client)
         self.seen = set(seen)
@@ -301,7 +320,9 @@ class ClientAborted(PartialResult):
     @staticmethod
     def from_bytes(data):
         fields = deserialize_result(data, TypeResult.CLIENT_ABORTED)
-        seen = [value for field_type, value in fields if field_type == FieldType.REPLICA_ID]
+        seen = [
+            value for field_type, value in fields if field_type == FieldType.REPLICA_ID
+        ]
         return ClientAborted(dict(fields)[FieldType.CLIENT_ID], seen)
 
 

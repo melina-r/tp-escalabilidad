@@ -4,11 +4,14 @@ import signal
 import struct
 
 from common import middleware
-from common.persistence.stateful_node import EOF_RECORD_PREFIX, StatefulNode, eof_record_id
+from common.persistence.stateful_node import (
+    EOF_RECORD_PREFIX,
+    StatefulNode,
+)
 from common.persistence.wal import CorruptRecordError
 from common.protocol import partial_results
-from common.utils.logger import setup_logging
 from common.utils import heartbeat
+from common.utils.logger import setup_logging
 
 ID = int(os.getenv("ID", "0"))
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
@@ -60,7 +63,9 @@ class MeanState:
     def is_complete(self, upstream_amount):
         if len(self.eof_emitters) < upstream_amount:
             return False
-        return all(len(self.received.get(e, set())) >= n for e, n in self.expected.items())
+        return all(
+            len(self.received.get(e, set())) >= n for e, n in self.expected.items()
+        )
 
     def to_bytes(self) -> bytes:
         emitters = sorted(self.eof_emitters)
@@ -105,7 +110,7 @@ class MeanState:
                 length = take(EMITTER)
                 if pos + length > len(data):
                     raise CorruptRecordError(f"mean state id past end at {pos}")
-                ids.add(data[pos:pos + length].decode("utf-8"))
+                ids.add(data[pos : pos + length].decode("utf-8"))
                 pos += length
             received[e] = ids
         if pos != len(data):
@@ -119,13 +124,21 @@ class MeanAggregation(StatefulNode):
     LOG_TAG = "MEAN_AGG"
 
     def __init__(self, input_exchange=None, output_queue=None, state_dir=None):
-        self.input_exchange = middleware.MessageMiddlewareExchangeRabbitMQ(
-            MOM_HOST,
-            AGGREGATION_PREFIX,
-            [f"{AGGREGATION_PREFIX}_{ID}"],
-            queue_name=f"{AGGREGATION_PREFIX}_{ID}",
-        ) if input_exchange is None else input_exchange
-        self.output_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE) if output_queue is None else output_queue
+        self.input_exchange = (
+            middleware.MessageMiddlewareExchangeRabbitMQ(
+                MOM_HOST,
+                AGGREGATION_PREFIX,
+                [f"{AGGREGATION_PREFIX}_{ID}"],
+                queue_name=f"{AGGREGATION_PREFIX}_{ID}",
+            )
+            if input_exchange is None
+            else input_exchange
+        )
+        self.output_queue = (
+            middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
+            if output_queue is None
+            else output_queue
+        )
         super().__init__(state_dir or STATE_DIR)
 
     @property
@@ -144,8 +157,14 @@ class MeanAggregation(StatefulNode):
         if state.n > 0:
             emitted = self._emit_long_articles(client_id, store, state.sum / state.n)
         else:
-            logging.warning(f"[MEAN_AGG] Client {client_id} without articles before 2020 - undefined mean")
-        self.output_queue.send(partial_results.EofResult(client_id, emitter_id=ID, emitted=emitted, stage="mean_aggregation").to_tlv())
+            logging.warning(
+                f"[MEAN_AGG] Client {client_id} without articles before 2020 - undefined mean"
+            )
+        self.output_queue.send(
+            partial_results.EofResult(
+                client_id, emitter_id=ID, emitted=emitted, stage="mean_aggregation"
+            ).to_tlv()
+        )
 
     def _emit_long_articles(self, client_id, store, mean):
         """Recorre el log en streaming y emite en batches los artículos de 2021
@@ -158,7 +177,11 @@ class MeanAggregation(StatefulNode):
             results = partial_results.BatchResult.from_bytes(payload).results
             for item in results:
                 if item.year >= 2021 and item.word_count > mean:
-                    batch.append(partial_results.LongArticle(client_id, item.url, item.word_count))
+                    batch.append(
+                        partial_results.LongArticle(
+                            client_id, item.url, item.word_count
+                        )
+                    )
                     if len(batch) == BATCH_SIZE:
                         self._send_batch(client_id, batch, index)
                         batch, index = [], index + 1
@@ -169,13 +192,17 @@ class MeanAggregation(StatefulNode):
 
     def _send_batch(self, client_id, items, index):
         self.output_queue.send(
-            partial_results.BatchResult(client_id, items, f"mean_agg_{ID}/{index}", emitter_id=ID, stage="mean_aggregation").to_tlv()
+            partial_results.BatchResult(
+                client_id,
+                items,
+                f"mean_agg_{ID}/{index}",
+                emitter_id=ID,
+                stage="mean_aggregation",
+            ).to_tlv()
         )
 
     def handle_sigterm(self, signum, frame):
-        self.input_exchange.add_callback_threadsafe(
-            self.input_exchange.stop_consuming
-        )
+        self.input_exchange.add_callback_threadsafe(self.input_exchange.stop_consuming)
 
     def start(self):
         self.input_exchange.start_consuming(self.process_message)

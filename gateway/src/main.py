@@ -1,4 +1,5 @@
 import logging
+import multiprocessing
 import os
 import shutil
 import signal
@@ -7,17 +8,17 @@ import threading
 import uuid
 from functools import partial
 from itertools import islice
-import multiprocessing
+
 from message_handler import MessageHandler
 
 from common.middleware import MessageMiddlewareQueueRabbitMQ
 from common.persistence import StateStore, atomic_write
 from common.persistence.utils import fsync_dir
 from common.protocol import external_protocol as ext
-from common.protocol.partial_results import BatchResult, ClientAborted
-from common.utils.logger import setup_logging
-from common.utils import heartbeat
 from common.protocol import partial_results
+from common.protocol.partial_results import BatchResult, ClientAborted
+from common.utils import heartbeat
+from common.utils.logger import setup_logging
 
 SERVER_HOST = os.environ.get("SERVER_HOST", "0.0.0.0")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
@@ -74,8 +75,8 @@ class ClientState:
         self.session = None
         self.cond = threading.Condition()
 
-
     def _count(self, record_id, payload):
+        """Cuenta los registros del log para saber qué enviar al cliente y cuándo terminó."""
         if record_id.startswith(EOF_PREFIX):
             self.eofs.add(record_id)
             _, stage, emitter = record_id.split("/", 2)
@@ -86,6 +87,7 @@ class ClientState:
             self.results += 1
 
     def _log(self, record_id, payload):
+        """Agrega un registro al log y lo cuenta. Notifica a los hilos que esperan."""
         with self.cond:
             if self.dropped or self.store.is_processed(record_id):
                 return
@@ -94,25 +96,34 @@ class ClientState:
             self.cond.notify_all()
 
     def add_batch(self, stage, emitter_id, batch_id, payload):
+        """Agrega un batch al log y lo cuenta. Notifica a los hilos que esperan."""
         self._log(f"b/{stage}/{emitter_id}/{batch_id}", payload)
 
     def add_eof(self, stage, emitter_id, emitted):
+        """Agrega un EOF al log y lo cuenta. Notifica a los hilos que esperan."""
         self._log(f"{EOF_PREFIX}{stage}/{emitter_id}", str(emitted or 0).encode())
 
     def records(self):
+        """Cantidad de registros (batches + EOFs) que ya están en el log."""
         return self.results + len(self.eofs)
 
     def complete(self):
+        """Devuelve True si ya se recibieron todos los EOFs y todos los batches de cada emisor."""
         if len(self.eofs) < QUERY_COUNT:
             return False
-        return all(len(self.received.get((stage, emitter), set())) >= expected for (stage, emitter), expected in self.expected.items())
+        return all(
+            len(self.received.get((stage, emitter), set())) >= expected
+            for (stage, emitter), expected in self.expected.items()
+        )
 
     def close(self):
+        """Cierra el StateStore y marca el ClientState como descartado: no se puede reabrir."""
         with self.cond:
             self.dropped = True
             self.store.close()
 
     def drop(self):
+        """Descarta el ClientState: cierra el StateStore y borra la carpeta del cliente."""
         with self.cond:
             self.close()
             shutil.rmtree(self.dir, ignore_errors=True)
@@ -140,7 +151,9 @@ def on_connection_lost(client_id, client, session, sessions, seen):
     with SESSIONS_LOCK:
         if client.session is not session:
             return
-    logging.warning(f"[GATEWAY] Client {client_id} desconectado, abort en {ABORT_GRACE}s")
+    logging.warning(
+        f"[GATEWAY] Client {client_id} desconectado, abort en {ABORT_GRACE}s"
+    )
     _start_timer(ABORT_GRACE, abort_if_gone, client_id, client, session, sessions, seen)
 
 
@@ -227,10 +240,13 @@ def handle_client_request(client_socket, client_id):
     """Corre en un proceso hijo. Devuelve True si el upload se cortó sin EOF: no
     puede saber si el cliente reconectó, así que el abort lo decide el padre."""
     stop = threading.Event()
+
     # El proceso hijo hereda el handler del padre: lo reemplazamos por uno propio.
     # Cerrar el socket desbloquea el recv() en el que suele estar esperando.
     def on_signal(signum, frame):
-        logging.info("[GATEWAY] Request handler recibió %s", signal.Signals(signum).name)
+        logging.info(
+            "[GATEWAY] Request handler recibió %s", signal.Signals(signum).name
+        )
         stop.set()
         _shutdown_socket(client_socket)
 
@@ -252,9 +268,13 @@ def handle_client_request(client_socket, client_id):
                     try:
                         articles.append(handler.parse_article(fields))
                     except ValueError as e:
-                        logging.error(f"Error parsing article, registro descartado: {e}")
+                        logging.error(
+                            f"Error parsing article, registro descartado: {e}"
+                        )
                 if articles:
-                    input_queue.send(BatchResult(client_id, articles, f"gateway/{seq}").to_tlv())
+                    input_queue.send(
+                        BatchResult(client_id, articles, f"gateway/{seq}").to_tlv()
+                    )
                 with SEND_LOCK:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
                 continue
@@ -360,16 +380,20 @@ def send_results(session, client, received, sessions, client_id):
         while True:
             with client.cond:
                 client.cond.wait_for(
-                    lambda: session["closed"]
-                    or client.records() > consumed
-                    or client.complete()
+                    lambda: (
+                        session["closed"]
+                        or client.records() > consumed
+                        or client.complete()
+                    )
                 )
                 if session["closed"]:
                     return
                 records, end = client.records(), client.store.log_size()
                 complete = client.complete()
             # islice: no leer más allá de lo durable, puede haber un append en curso.
-            for record_id, payload in islice(client.store.iter_log(offset), records - consumed):
+            for record_id, payload in islice(
+                client.store.iter_log(offset), records - consumed
+            ):
                 if record_id.startswith(EOF_PREFIX):
                     continue
                 if received > 0:
@@ -410,9 +434,12 @@ def consume_result(message, ack, seen):
             if batch_id is None or batch_id.startswith(EOF_PREFIX):
                 raise ValueError("resultado sin ID deduplicable")
             rows = MessageHandler(result.client).process_pipeline_messages(message)
-            payload = bytes(ext.encode_msg(
-                ext.MsgType.RESULT_BATCH, [(query_id, fields) for query_id, fields, _ in rows]
-            ))
+            payload = bytes(
+                ext.encode_msg(
+                    ext.MsgType.RESULT_BATCH,
+                    [(query_id, fields) for query_id, fields, _ in rows],
+                )
+            )
     except (ValueError, KeyError) as e:
         logging.error(f"[GATEWAY] Resultado inválido, se descarta: {e}")
         ack()
@@ -434,7 +461,7 @@ def consume_result(message, ack, seen):
 
 
 def handle_client_response(output_queue, seen):
-    """ Multipexa por client_id, unico consumido de results_queue"""
+    """Multipexa por client_id, unico consumido de results_queue"""
     logging.info("[GATEWAY] Iniciando handle_client_response")
 
     try:
@@ -445,10 +472,13 @@ def handle_client_response(output_queue, seen):
     except Exception:
         # Sin dispatcher el gateway no sirve, pero el heartbeat seguiría respondiendo:
         # morir para que el monitor lo reinicie.
-        logging.exception("[GATEWAY] Error en el loop de consumo, terminando el proceso")
+        logging.exception(
+            "[GATEWAY] Error en el loop de consumo, terminando el proceso"
+        )
         os._exit(1)
     finally:
         logging.info("[GATEWAY] Finalizó handle_client_response")
+
 
 def on_request_finished(lost_args, outcome):
     """outcome: el bool de handle_client_request, o la excepción con la que murió."""
@@ -484,7 +514,9 @@ def main():
 
     pool = multiprocessing.Pool(processes=WORKER_POOL_SIZE)
     output_queue = MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
-    dispatcher = threading.Thread(target=handle_client_response, args=(output_queue, seen))
+    dispatcher = threading.Thread(
+        target=handle_client_response, args=(output_queue, seen)
+    )
     dispatcher.start()
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
@@ -527,7 +559,8 @@ def main():
                 # partial y no lambda: el loop reasigna las variables. Los callbacks
                 # corren en un hilo del padre.
                 pool.apply_async(
-                    handle_client_request, (client_socket, client_id),
+                    handle_client_request,
+                    (client_socket, client_id),
                     callback=partial(on_request_finished, lost_args),
                     error_callback=partial(on_request_finished, lost_args),
                 )

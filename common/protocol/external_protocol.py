@@ -4,6 +4,7 @@ from asyncio import IncompleteReadError
 UINT32_SIZE = 4
 QUERY_ID_SIZE = 1
 
+
 class MsgType:
     ARTICLE = 1
     RESULT = 2
@@ -76,11 +77,13 @@ def _recv_article(socket):
     field_count = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
     return [(_recv_string(socket), _recv_string(socket)) for _ in range(field_count)]
 
+
 def _recv_article_batch(socket):
     """(seq, artículos): seq es el número de batch que asigna el cliente."""
     seq = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
     batch_size = deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
     return seq, [_recv_article(socket) for _ in range(batch_size)]
+
 
 def _recv_result(socket):
     query_id = deserialize_query_id(_recv_sized(socket, QUERY_ID_SIZE))
@@ -124,14 +127,17 @@ RECV_MSG_HANDLERS = {
     MsgType.ABORTED: _recv_empty,
 }
 
+
 def _write_hello(buf, client_id, received=0, done=False):
     _write_string(buf, client_id)
     buf += serialize_uint32(received)
     buf += serialize_uint32(int(done))
 
+
 def _write_hello_ack(buf, client_id, batch_size):
     _write_string(buf, client_id)
     buf += serialize_uint32(batch_size)
+
 
 def result_rows(msg_type, body):
     """Aplana RESULT y RESULT_BATCH a una lista de (query_id, fields)."""
@@ -216,7 +222,11 @@ def enable_keepalive(socket):
     """Si el otro extremo muere sin mandar FIN (docker kill), el recv() ocioso
     falla en ~25s en vez de bloquearse para siempre."""
     socket.setsockopt(socket_module.SOL_SOCKET, socket_module.SO_KEEPALIVE, 1)
-    for option, value in (("TCP_KEEPIDLE", 10), ("TCP_KEEPINTVL", 5), ("TCP_KEEPCNT", 3)):
+    for option, value in (
+        ("TCP_KEEPIDLE", 10),
+        ("TCP_KEEPINTVL", 5),
+        ("TCP_KEEPCNT", 3),
+    ):
         if hasattr(socket_module, option):
             socket.setsockopt(
                 socket_module.IPPROTO_TCP, getattr(socket_module, option), value

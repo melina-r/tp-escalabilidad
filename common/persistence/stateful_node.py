@@ -66,7 +66,9 @@ class StatefulNode:
             if not os.path.isdir(client_dir):
                 continue
             if os.path.exists(os.path.join(client_dir, FINISHED_FILE)):
-                logging.info(f"[{self.LOG_TAG}] Cliente {client_id} ya terminado, limpiando")
+                logging.info(
+                    f"[{self.LOG_TAG}] Cliente {client_id} ya terminado, limpiando"
+                )
                 self.finished.add(client_id)
                 self._cleanup_client(client_dir)
                 continue
@@ -102,6 +104,7 @@ class StatefulNode:
         logging.info(f"[{self.LOG_TAG}] Cliente {client_id} abortado")
 
     def _close_client(self, client_id):
+        """Cierra al cliente: escribe finished.bin, borra el resto y lo saca de la memoria."""
         client_dir = os.path.join(self.state_dir, client_id)
         atomic_write(os.path.join(client_dir, FINISHED_FILE), b"")
         self.finished.add(client_id)
@@ -115,7 +118,9 @@ class StatefulNode:
         """Store y estado del cliente; la primera vez los recupera de disco
         (o arranca vacío si no hay nada)."""
         if client_id not in self.clients:
-            store = StateStore(os.path.join(self.state_dir, client_id), keep_log=self.KEEP_LOG)
+            store = StateStore(
+                os.path.join(self.state_dir, client_id), keep_log=self.KEEP_LOG
+            )
             self.clients[client_id] = (store, store.recover(self.STATE_CLASS()))
         return self.clients[client_id]
 
@@ -151,8 +156,12 @@ class StatefulNode:
             ack()
             return
 
-        if not isinstance(result, (partial_results.BatchResult, partial_results.EofResult)):
-            logging.error(f"[{self.LOG_TAG}] Tipo inesperado {type(result).__name__}, se descarta")
+        if not isinstance(
+            result, (partial_results.BatchResult, partial_results.EofResult)
+        ):
+            logging.error(
+                f"[{self.LOG_TAG}] Tipo inesperado {type(result).__name__}, se descarta"
+            )
             ack()
             return
 
@@ -162,13 +171,18 @@ class StatefulNode:
 
         record_id = self._record_id(result)
         if record_id is None:
-            logging.error(f"[{self.LOG_TAG}] Mensaje sin ID deduplicable del cliente {result.client}, se descarta")
+            logging.error(
+                f"[{self.LOG_TAG}] Mensaje sin ID deduplicable del cliente {result.client}, se descarta"
+            )
             ack()
             return
 
         store, state = self._client(result.client)
         if store.is_processed(record_id):
-            if isinstance(result, partial_results.BatchResult) and result.emitter_id >= 0:
+            if (
+                isinstance(result, partial_results.BatchResult)
+                and result.emitter_id >= 0
+            ):
                 state.received.setdefault(result.emitter_id, set()).add(result.batch_id)
             ack()
             return

@@ -1,15 +1,17 @@
 import logging
 import os
 import struct
-from typing import BinaryIO, Iterator, Optional
 import zlib
+from collections.abc import Iterator
+from typing import BinaryIO, Optional
 
-HEADER = struct.Struct("!II") # [ len, crc]
-ID_LEN = struct.Struct("!I") # [ batch_id ]
+HEADER = struct.Struct("!II")  # [ len, crc]
+ID_LEN = struct.Struct("!I")  # [ batch_id ]
 
 
 class CorruptRecordError(ValueError):
     """Un registro del WAL está incompleto o no pasa el chequeo de CRC."""
+
 
 class WALWriteError(OSError):
     """Error al escribir en el WAL."""
@@ -19,13 +21,14 @@ def encode(batch_id: str, payload: bytes) -> bytes:
     """Codifica un batch de mensajes para escribirlo en el WAL."""
     batch_id_bytes = batch_id.encode("utf-8")
     body = ID_LEN.pack(len(batch_id_bytes)) + batch_id_bytes + payload
-    return HEADER.pack(len(body),  zlib.crc32(body)) + body
+    return HEADER.pack(len(body), zlib.crc32(body)) + body
+
 
 def decode_body(body: bytes) -> tuple[str, bytes]:
     """Decodifica el cuerpo de un batch de mensajes."""
-    id_len = ID_LEN.unpack(body[:ID_LEN.size])[0]
-    batch_id = body[ID_LEN.size:ID_LEN.size + id_len].decode("utf-8")
-    payload = body[ID_LEN.size + id_len:]
+    id_len = ID_LEN.unpack(body[: ID_LEN.size])[0]
+    batch_id = body[ID_LEN.size : ID_LEN.size + id_len].decode("utf-8")
+    payload = body[ID_LEN.size + id_len :]
     return batch_id, payload
 
 
@@ -55,13 +58,14 @@ def read_record(file: BinaryIO, file_size: int) -> Optional[bytes]:
         raise CorruptRecordError(f"CRC mismatch at offset {offset}")
     return body
 
+
 class WAL:
     def __init__(self, path: str) -> None:
         self.path = path
         self._file = None
 
     def size(self) -> int:
-        """ Devuelve la cantidad de bytes escritos en el WAL."""
+        """Devuelve la cantidad de bytes escritos en el WAL."""
         if self._file is not None:
             return os.fstat(self._file.fileno()).st_size
 
@@ -69,7 +73,6 @@ class WAL:
             return os.path.getsize(self.path)
         except FileNotFoundError:
             return 0
-
 
     def recover(self) -> int:
         """Valida el WAL desde el principio y trunca la cola corrupta.
@@ -157,7 +160,9 @@ class WAL:
             try:
                 self.recover()
             except OSError as e2:
-                raise WALWriteError(f"Error recovering WAL after write error: {e2}") from e
+                raise WALWriteError(
+                    f"Error recovering WAL after write error: {e2}"
+                ) from e
 
             raise WALWriteError(f"Error writing to WAL: {e}; file truncated") from e
 

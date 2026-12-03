@@ -1,5 +1,7 @@
 import os
+
 from .utils import fsync_dir
+
 
 def atomic_write(path: str, data: bytes) -> None:
     """Reemplaza el contenido de `path` por `data` de forma atómica y durable.
