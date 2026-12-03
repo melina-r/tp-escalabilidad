@@ -14,6 +14,9 @@ class MsgType:
     HELLO = 7
     HELLO_ACK = 8
     ABORTED = 9
+    # Cliente -> gateway: fin de la subida, con la cantidad total de batches.
+    # (END_OF_RECORDS queda para gateway -> cliente: fin de los resultados.)
+    END_OF_UPLOAD = 10
 
 
 class RunAborted(Exception):
@@ -107,6 +110,10 @@ def _recv_hello(socket):
     return client_id, received, bool(done)
 
 
+def _recv_uint32(socket):
+    return deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
+
+
 def _recv_hello_ack(socket):
     """(client_id confirmado, batch_size que el cliente debe usar)."""
     return _recv_string(socket), deserialize_uint32(_recv_sized(socket, UINT32_SIZE))
@@ -122,7 +129,11 @@ RECV_MSG_HANDLERS = {
     MsgType.HELLO: _recv_hello,
     MsgType.HELLO_ACK: _recv_hello_ack,
     MsgType.ABORTED: _recv_empty,
+    MsgType.END_OF_UPLOAD: _recv_uint32,
 }
+
+def _write_uint32(buf, value):
+    buf += serialize_uint32(value)
 
 def _write_hello(buf, client_id, received=0, done=False):
     _write_string(buf, client_id)
@@ -199,6 +210,7 @@ SEND_MSG_HANDLERS = {
     MsgType.HELLO: _write_hello,
     MsgType.HELLO_ACK: _write_hello_ack,
     MsgType.ABORTED: _write_empty,
+    MsgType.END_OF_UPLOAD: _write_uint32,
 }
 
 

@@ -40,7 +40,7 @@ def test_top_20():
         for seq, article in enumerate(articles):
             ext.send_msg(client, ext.MsgType.ARTICLE_BATCH, seq, [article])
 
-        ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
+        ext.send_msg(client, ext.MsgType.END_OF_UPLOAD, len(articles))
 
         ack_msg = []
 
@@ -58,7 +58,7 @@ def test_top_20():
                 if query_id == 4:
                     results.append((fields[0], int(fields[1])))
     print(results)
-    assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
+    assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_UPLOAD
     assert len(results) == 20
     assert results[0][0] == "word1"
     assert results[0][1] == 20

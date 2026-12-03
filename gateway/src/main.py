@@ -24,8 +24,9 @@ SERVER_PORT = int(os.environ.get("SERVER_PORT", 8080))
 MOM_HOST = os.environ["MOM_HOST"]
 INPUT_QUEUE = os.environ["INPUT_QUEUE"]
 OUTPUT_QUEUE = os.environ["OUTPUT_QUEUE"]
-YEAR_FILTER_AMOUNT = int(os.environ.get("YEAR_FILTER_AMOUNT", 1))
-QUERY_COUNT = int(os.environ.get("QUERY_COUNT", YEAR_FILTER_AMOUNT + 2))
+# EOFs que cierran un cliente: year_filter (CU1), mean_aggregation (CU5) y join
+# (CU3 y CU4). Cada etapa manda uno solo por cliente.
+QUERY_COUNT = int(os.environ.get("QUERY_COUNT", 3))
 BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 100))
 HANDSHAKE_TIMEOUT = float(os.environ.get("HANDSHAKE_TIMEOUT", 5))
 WORKER_POOL_SIZE = int(os.environ.get("WORKER_POOL_SIZE", str(os.cpu_count() or 4)))
@@ -253,14 +254,18 @@ def handle_client_request(client_socket, client_id):
                         articles.append(handler.parse_article(fields))
                     except ValueError as e:
                         logging.error(f"Error parsing article, registro descartado: {e}")
-                if articles:
-                    input_queue.send(BatchResult(client_id, articles, f"gateway/{seq}").to_tlv())
+                # Aunque no quede ningún artículo válido: cada etapa cuenta un
+                # batch por seq para saber que no le falta nada.
+                input_queue.send(BatchResult(client_id, articles, f"gateway/{seq}").to_tlv())
                 with SEND_LOCK:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
                 continue
 
-            if msg_type == ext.MsgType.END_OF_RECORDS:
-                input_queue.send(handler.create_eof().to_tlv())
+            if msg_type == ext.MsgType.END_OF_UPLOAD:
+                # body = cantidad total de batches (seq 0..total-1). Lo dice el
+                # cliente porque tras una reconexión esta conexión puede no haber
+                # visto ninguno.
+                input_queue.send(handler.create_eof(body).to_tlv())
                 with SEND_LOCK:
                     ext.send_msg(client_socket, ext.MsgType.ACK)
                 return False

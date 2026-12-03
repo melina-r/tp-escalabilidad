@@ -27,7 +27,7 @@ services:
       - OUTPUT_QUEUE=results_queue
       - SERVER_PORT=8080
       - PYTHONUNBUFFERED=1
-      - YEAR_FILTER_AMOUNT=4
+      - QUERY_COUNT=3
       - HEARTBEAT_PORT=9500
       - STATE_DIR=/state
     volumes:
@@ -49,13 +49,8 @@ services:
       - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
-      - YEAR_FILTER_AMOUNT=4
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
-      - YEAR_FILTER_ID=0
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_year_filter_0:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -73,13 +68,8 @@ services:
       - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
-      - YEAR_FILTER_AMOUNT=4
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
-      - YEAR_FILTER_ID=1
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_year_filter_1:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -97,13 +87,8 @@ services:
       - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
-      - YEAR_FILTER_AMOUNT=4
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
-      - YEAR_FILTER_ID=2
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_year_filter_2:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -121,13 +106,8 @@ services:
       - OUTPUT_QUEUE=results_queue
       - NEXT_STEP_QUEUE=cleaner_input_queue
       - PYTHONUNBUFFERED=1
-      - YEAR_FILTER_AMOUNT=4
       - YEAR_FILTER_BATCH_SIZE=${YEAR_FILTER_BATCH_SIZE:-100}
-      - YEAR_FILTER_ID=3
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_year_filter_3:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -145,13 +125,7 @@ services:
       - OUTPUT_WORDS_QUEUE=words_queue
       - OUTPUT_ARTICLES_QUEUE=article_words_queue
       - PYTHONUNBUFFERED=1
-      - UPSTREAM_AMOUNT=4
-      - WORD_CLEANER_AMOUNT=4
-      - ID=0
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_word_cleaner_0:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -169,13 +143,7 @@ services:
       - OUTPUT_WORDS_QUEUE=words_queue
       - OUTPUT_ARTICLES_QUEUE=article_words_queue
       - PYTHONUNBUFFERED=1
-      - UPSTREAM_AMOUNT=4
-      - WORD_CLEANER_AMOUNT=4
-      - ID=1
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_word_cleaner_1:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -193,13 +161,7 @@ services:
       - OUTPUT_WORDS_QUEUE=words_queue
       - OUTPUT_ARTICLES_QUEUE=article_words_queue
       - PYTHONUNBUFFERED=1
-      - UPSTREAM_AMOUNT=4
-      - WORD_CLEANER_AMOUNT=4
-      - ID=2
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_word_cleaner_2:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -217,13 +179,7 @@ services:
       - OUTPUT_WORDS_QUEUE=words_queue
       - OUTPUT_ARTICLES_QUEUE=article_words_queue
       - PYTHONUNBUFFERED=1
-      - UPSTREAM_AMOUNT=4
-      - WORD_CLEANER_AMOUNT=4
-      - ID=3
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_word_cleaner_3:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -242,13 +198,7 @@ services:
       - AGGREGATION_PREFIX=count_aggregation
       - WORD_COUNTER_BATCH_SIZE=${WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
-      - WORD_CLEANER_AMOUNT=4
-      - WORD_COUNTER_AMOUNT=2
-      - ID=0
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_word_counter_0:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -267,13 +217,7 @@ services:
       - AGGREGATION_PREFIX=count_aggregation
       - WORD_COUNTER_BATCH_SIZE=${WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
-      - WORD_CLEANER_AMOUNT=4
-      - WORD_COUNTER_AMOUNT=2
-      - ID=1
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_word_counter_1:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -292,13 +236,7 @@ services:
       - AGGREGATION_PREFIX=mean_aggregation
       - ARTICLE_WORD_COUNTER_BATCH_SIZE=${ARTICLE_WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
-      - WORD_CLEANER_AMOUNT=4
-      - ARTICLE_WORD_COUNTER_AMOUNT=2
-      - ID=0
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_article_word_counter_0:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -317,13 +255,7 @@ services:
       - AGGREGATION_PREFIX=mean_aggregation
       - ARTICLE_WORD_COUNTER_BATCH_SIZE=${ARTICLE_WORD_COUNTER_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
-      - WORD_CLEANER_AMOUNT=4
-      - ARTICLE_WORD_COUNTER_AMOUNT=2
-      - ID=1
       - HEARTBEAT_PORT=9500
-      - STATE_DIR=/state
-    volumes:
-      - state_article_word_counter_1:/state
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -339,7 +271,7 @@ services:
       - MOM_HOST=rabbitmq
       - ID=0
       - OUTPUT_EXCHANGE=join
-      - UPSTREAM_AMOUNT=2
+      - UPSTREAM_AMOUNT=1
       - AGGREGATION_PREFIX=count_aggregation
       - COUNT_AGGREGATION_BATCH_SIZE=${COUNT_AGGREGATION_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
@@ -363,7 +295,7 @@ services:
       - MOM_HOST=rabbitmq
       - ID=1
       - OUTPUT_EXCHANGE=join
-      - UPSTREAM_AMOUNT=2
+      - UPSTREAM_AMOUNT=1
       - AGGREGATION_PREFIX=count_aggregation
       - COUNT_AGGREGATION_BATCH_SIZE=${COUNT_AGGREGATION_BATCH_SIZE:-100}
       - PYTHONUNBUFFERED=1
@@ -387,7 +319,7 @@ services:
       - MOM_HOST=rabbitmq
       - ID=0
       - OUTPUT_QUEUE=results_queue
-      - UPSTREAM_AMOUNT=2
+      - UPSTREAM_AMOUNT=1
       - AGGREGATION_PREFIX=mean_aggregation
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
@@ -409,7 +341,7 @@ services:
       - MOM_HOST=rabbitmq
       - ID=1
       - OUTPUT_QUEUE=results_queue
-      - UPSTREAM_AMOUNT=2
+      - UPSTREAM_AMOUNT=1
       - AGGREGATION_PREFIX=mean_aggregation
       - PYTHONUNBUFFERED=1
       - HEARTBEAT_PORT=9500
@@ -491,16 +423,4 @@ volumes:
   state_mean_aggregation_1:
   state_join_0:
   state_join_1:
-  state_year_filter_0:
-  state_year_filter_1:
-  state_year_filter_2:
-  state_year_filter_3:
-  state_word_cleaner_0:
-  state_word_cleaner_1:
-  state_word_cleaner_2:
-  state_word_cleaner_3:
-  state_word_counter_0:
-  state_word_counter_1:
-  state_article_word_counter_0:
-  state_article_word_counter_1:
   state_gateway:

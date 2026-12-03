@@ -48,7 +48,7 @@ def test_before_2020_en():
         for seq, article in enumerate(articles):
             ext.send_msg(client, ext.MsgType.ARTICLE_BATCH, seq, [article])
 
-        ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
+        ext.send_msg(client, ext.MsgType.END_OF_UPLOAD, len(articles))
 
         ack_msg = []
 
@@ -66,6 +66,6 @@ def test_before_2020_en():
                 if query_id == 1:
                     results.append(fields)
 
-    assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
+    assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_UPLOAD
 
     assert results == [["https://example.com/valid", "2020-06-11 11:02:31"]]

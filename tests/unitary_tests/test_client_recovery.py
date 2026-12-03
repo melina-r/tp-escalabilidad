@@ -264,7 +264,8 @@ def test_resume_skips_batches_already_uploaded(env):
     client = client_main.Client(state)
     client._send_and_wait = lambda msg_type, *args: sent.append(args[:1])
     client._upload()
-    assert sent == [(4,), (5,), ()] and state.run["uploaded"]
+    # El cierre lleva el total de batches (6), no solo los que subió esta corrida.
+    assert sent == [(4,), (5,), (6,)] and state.run["uploaded"]
 
 
 def test_batch_size_is_kept_across_connections(env, monkeypatch):

@@ -14,7 +14,6 @@ from common.protocol.partial_results import (
     WordCount,
     from_bytes,
 )
-from common.utils.eof_token import EofTokenBarrier
 from tests.utils.fakes import FakeAckHandler, FakeQueue
 from workers.article_word_counter.src import main as awc_main
 from workers.count_aggregation.src.main import CountAggregation
@@ -35,43 +34,8 @@ def _cleaned(client):
     return CleanedWords(client, "en", "u", 2019, ["hotel", "palace"])
 
 
-def test_abort_seen_roundtrips():
-    assert from_bytes(ABORT).seen == set()
-    assert from_bytes(ClientAborted("c1", [2, 0]).to_tlv()).seen == {0, 2}
-
-
-# ------------------------------------------- barrera
-
-def test_every_replica_sees_the_abort_and_only_the_last_forwards():
-    queue, forwarded = FakeQueue(), []
-    token = from_bytes(ABORT)
-    for replica in range(3):
-        barrier = EofTokenBarrier(replica, 3, 1, queue)
-        barrier.on_abort(token, forwarded.append)
-        assert barrier.is_aborted("c1")
-        assert forwarded == ([] if replica < 2 else ["c1"])
-        if replica < 2:
-            token = queue.sent_objects[replica]
-    assert [t.seen for t in queue.sent_objects] == [{0}, {0, 1}]
-
-
-def test_barrier_forgets_the_client_and_drops_its_eof_after_a_restart(tmp_path):
-    queue, finished = FakeQueue(), []
-
-    def barrier():
-        return EofTokenBarrier(0, 2, 2, queue, state_dir=str(tmp_path))
-
-    barrier().on_token(EofResult("c1", emitter_id=0), finished.append)
-    barrier().on_token(EofResult("c2", emitter_id=0), finished.append)
-    barrier().on_abort(from_bytes(ABORT), finished.append)
-    sent = len(queue.sent_bytes)
-
-    restarted = barrier()
-    restarted.on_token(EofResult("c1", emitter_id=1), finished.append)
-    assert finished == [] and len(queue.sent_bytes) == sent
-    assert "c1" not in restarted._pending
-    restarted.on_token(EofResult("c2", emitter_id=1), finished.append)
-    assert finished == ["c2"]  # el otro cliente sigue
+def test_abort_roundtrips():
+    assert from_bytes(ABORT).client == "c1"
 
 
 # ------------------------------------------- workers con cola compartida
@@ -111,27 +75,20 @@ def _process(worker, body):
 
 
 @pytest.mark.parametrize("build", STAGES)
-def test_stage_cleans_forwards_and_discards_late_messages(build, monkeypatch):
+def test_stage_forwards_the_abort_without_keeping_state(build):
+    """Las etapas stateless no llevan estado por cliente: reenvían el abort
+    detrás de los datos y no lo vuelven a encolar. Lo que siga llegando del
+    cliente lo descarta el nodo stateful (finished.bin)."""
     worker, next_queues, other_queues, item = build()
-    worker.eof_barrier = EofTokenBarrier(0, 1, 1, worker.input_queue)
     _process(worker, BatchResult("c1", [item("c1")], "gateway/0").to_tlv())
-    _process(worker, BatchResult("c2", [item("c2")], "gateway/0").to_tlv())
-    assert "c1" in worker._emitted
 
     _process(worker, ABORT)
-    assert set(worker._emitted) == {"c2"}
-    for queue in next_queues:  # detrás de los datos, y con seen vacío
-        last = queue.sent_objects[-1]
-        assert isinstance(last, ClientAborted) and (last.client, last.seen) == ("c1", set())
+    _process(worker, ABORT)  # reentregado: sale de nuevo y abajo se deduplica
+    for queue in next_queues:
+        assert [type(m) for m in queue.sent_objects[-2:]] == [ClientAborted, ClientAborted]
+        assert queue.sent_objects[-1].client == "c1"
     assert not any(isinstance(m, ClientAborted) for q in other_queues for m in q.sent_objects)
-
-    before = [len(q.sent_bytes) for q in next_queues + other_queues]
-    _process(worker, BatchResult("c1", [item("c1")], "gateway/1").to_tlv())
-    _process(worker, EofResult("c1", emitter_id=0).to_tlv())
-    assert [len(q.sent_bytes) for q in next_queues + other_queues] == before
-    assert set(worker._emitted) == {"c2"}
-    _process(worker, BatchResult("c2", [item("c2")], "gateway/1").to_tlv())
-    assert sum(len(q.sent_bytes) for q in next_queues) > sum(before[:len(next_queues)])
+    assert worker.input_queue.sent_objects == []
 
 
 # ------------------------------------------- nodos stateful

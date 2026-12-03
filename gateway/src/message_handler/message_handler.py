@@ -7,6 +7,7 @@ from common.protocol.partial_results import (
     Before2020En,
     EofResult,
     LongArticle,
+    SHARED_EMITTER_ID,
     SharedWord,
     Top20,
 )
@@ -46,8 +47,10 @@ class MessageHandler:
             abstract=raw["abstract"],
         )
 
-    def create_eof(self) -> EofResult:
-        return EofResult(client=self.id)
+    def create_eof(self, total_batches: int) -> EofResult:
+        return EofResult(
+            client=self.id, emitter_id=SHARED_EMITTER_ID, emitted=total_batches
+        )
 
     def process_pipeline_message(
         self, message: bytes

@@ -154,9 +154,6 @@ class _MessageMiddlewareRabbitMQBase:
                 )
 
         try:
-            # prefetch_count=1 es parte del contrato de EOF (common/utils/eof_token.py):
-            # garantiza que una réplica no recibe el token EOF hasta ackear su
-            # mensaje anterior. No subirlo sin rediseñar la propagación de EOF.
             self.channel.basic_qos(prefetch_count=1)
             queue_name = self.queue_name
             if queue_name is None:

@@ -69,7 +69,7 @@ def test_long_articles():
         for seq, article in enumerate(articles):
             ext.send_msg(client, ext.MsgType.ARTICLE_BATCH, seq, [article])
 
-        ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
+        ext.send_msg(client, ext.MsgType.END_OF_UPLOAD, len(articles))
 
         ack_msg = []
 
@@ -87,5 +87,5 @@ def test_long_articles():
                 if query_id == 5:
                     results.append([fields[0], int(fields[1])])
 
-    assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
+    assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_UPLOAD
     assert results == [["https://example.com/recent-long", 4]]
