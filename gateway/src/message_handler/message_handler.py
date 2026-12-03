@@ -1,5 +1,6 @@
 import ast
 import json
+
 from common.protocol import partial_results
 from common.protocol.internal_protocol import TYPE_SIZE, TypeResult
 from common.protocol.partial_results import (
@@ -12,7 +13,14 @@ from common.protocol.partial_results import (
     Top20,
 )
 
-REQUIRED_ARTICLE_FIELDS = {"abstract", "date_created", "date_modified", "in_language", "name", "url"}
+REQUIRED_ARTICLE_FIELDS = {
+    "abstract",
+    "date_created",
+    "date_modified",
+    "in_language",
+    "name",
+    "url",
+}
 
 
 class MessageHandler:
@@ -90,8 +98,7 @@ class MessageHandler:
         result = partial_results.from_bytes(message)
         if isinstance(result, partial_results.BatchResult):
             return [
-                self.process_pipeline_message(item.to_tlv())
-                for item in result.results
+                self.process_pipeline_message(item.to_tlv()) for item in result.results
             ]
         return [self.process_pipeline_message(message)]
 

@@ -2,8 +2,10 @@ import logging
 import os
 import signal
 
-from common.middleware.middleware_rabbitmq import MessageMiddlewareQueueRabbitMQ
-from common.middleware.middleware_rabbitmq import MessageMiddlewareExchangeRabbitMQ
+from common.middleware.middleware_rabbitmq import (
+    MessageMiddlewareExchangeRabbitMQ,
+    MessageMiddlewareQueueRabbitMQ,
+)
 from common.persistence.count_state import CountState
 from common.persistence.stateful_node import StatefulNode
 from common.protocol.partial_results import (
@@ -13,8 +15,8 @@ from common.protocol.partial_results import (
     Top20,
     WordCount,
 )
-from common.utils.logger import setup_logging
 from common.utils import heartbeat
+from common.utils.logger import setup_logging
 
 MOM_HOST = os.environ.get("MOM_HOST", "localhost")
 OUTPUT_QUEUE = os.environ.get("OUTPUT_QUEUE", "join_output")  # gateway input
@@ -58,15 +60,23 @@ class Join(StatefulNode):
         shared = sorted(
             word for word, (_, en, fr) in state.words.items() if en > 0 and fr > 0
         )
-        top = sorted(
-            state.words.items(), key=lambda item: (-item[1][0], item[0])
-        )[:TOP_AMOUNT]
+        top = sorted(state.words.items(), key=lambda item: (-item[1][0], item[0]))[
+            :TOP_AMOUNT
+        ]
         results = [SharedWord(client_id, word) for word in shared] + [
             Top20(client_id, word, counts[0]) for word, counts in top
         ]
         for i, item in enumerate(results):
-            self.output_queue.send(BatchResult(client_id, [item], f"join_{ID}/{i}", emitter_id=ID, stage="join").to_tlv())
-        self.output_queue.send(EofResult(client_id, emitter_id=ID, emitted=len(results), stage="join").to_tlv())
+            self.output_queue.send(
+                BatchResult(
+                    client_id, [item], f"join_{ID}/{i}", emitter_id=ID, stage="join"
+                ).to_tlv()
+            )
+        self.output_queue.send(
+            EofResult(
+                client_id, emitter_id=ID, emitted=len(results), stage="join"
+            ).to_tlv()
+        )
 
     def handle_sigterm(self, signum, frame):
         logging.info(f"[JOIN] Señal {signum} recibida. Deteniendo servicios...")

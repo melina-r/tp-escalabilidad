@@ -84,7 +84,12 @@ class EofResult(PartialResult):
     def from_bytes(data, client=None):
         fields = deserialize_result(data, TypeResult.EOF)
         values = dict(fields)
-        return EofResult(values[FieldType.CLIENT_ID], values.get(FieldType.EMITTER_ID, -1), values.get(FieldType.EMITTED_COUNT), values.get(FieldType.STAGE))
+        return EofResult(
+            values[FieldType.CLIENT_ID],
+            values.get(FieldType.EMITTER_ID, -1),
+            values.get(FieldType.EMITTED_COUNT),
+            values.get(FieldType.STAGE),
+        )
 
 
 class BatchResult(PartialResult):
@@ -107,7 +112,10 @@ class BatchResult(PartialResult):
         self.stage = stage
 
     def to_tlv(self):
-        fields = [(FieldType.CLIENT_ID, self.client), (FieldType.BATCH_ID, self.batch_id)]
+        fields = [
+            (FieldType.CLIENT_ID, self.client),
+            (FieldType.BATCH_ID, self.batch_id),
+        ]
         if self.emitter_id >= 0:
             fields.append((FieldType.EMITTER_ID, self.emitter_id))
         if self.stage is not None:
@@ -131,7 +139,13 @@ class BatchResult(PartialResult):
             if field_type == FieldType.BATCH_ITEM
         ]
         try:
-            return BatchResult(client, items, values.get(FieldType.BATCH_ID), values.get(FieldType.EMITTER_ID, -1), values.get(FieldType.STAGE))
+            return BatchResult(
+                client,
+                items,
+                values.get(FieldType.BATCH_ID),
+                values.get(FieldType.EMITTER_ID, -1),
+                values.get(FieldType.STAGE),
+            )
         except ValueError as error:
             raise ValueError("Invalid BatchResult items") from error
 
@@ -291,9 +305,11 @@ class LongArticle(PartialResult):
         except KeyError as error:
             raise ValueError("Missing required fields for LongArticle") from error
 
+
 class ClientAborted(PartialResult):
     """El gateway dio por perdido al cliente: cada etapa lo reenvía y las
     stateful descartan su estado."""
+
     def __init__(self, client):
         super().__init__(client)
 

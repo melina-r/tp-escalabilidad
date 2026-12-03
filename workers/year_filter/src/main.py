@@ -4,16 +4,15 @@ import signal
 
 from common.middleware.middleware_rabbitmq import MessageMiddlewareQueueRabbitMQ
 from common.protocol.partial_results import (
+    SHARED_EMITTER_ID,
     Article,
     BatchResult,
     Before2020En,
     ClientAborted,
     EofResult,
-    SHARED_EMITTER_ID,
     from_bytes,
 )
 from common.utils.logger import setup_logging
-from common.utils import heartbeat
 
 MOM_HOST = os.environ.get("MOM_HOST", "localhost")
 INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "year_filter_input")
@@ -27,15 +26,28 @@ class YearFilter:
     def __init__(self, input_queue=None, output_queue=None, next_step_queue=None):
         if BATCH_SIZE < 1:
             raise ValueError("YEAR_FILTER_BATCH_SIZE must be greater than zero")
-        self.input_queue = input_queue or MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
-        self.output_queue = output_queue or MessageMiddlewareQueueRabbitMQ(MOM_HOST, OUTPUT_QUEUE)
-        self.next_step_queue = next_step_queue or MessageMiddlewareQueueRabbitMQ(MOM_HOST, NEXT_STEP_QUEUE)
+        self.input_queue = input_queue or MessageMiddlewareQueueRabbitMQ(
+            MOM_HOST, INPUT_QUEUE
+        )
+        self.output_queue = output_queue or MessageMiddlewareQueueRabbitMQ(
+            MOM_HOST, OUTPUT_QUEUE
+        )
+        self.next_step_queue = next_step_queue or MessageMiddlewareQueueRabbitMQ(
+            MOM_HOST, NEXT_STEP_QUEUE
+        )
 
     def _forward_eof(self, eof):
         """Reenvía el EOF sin esperar a las otras réplicas: el receptor cierra
         cuando juntó `eof.emitted` batches, lleguen antes o después del EOF."""
         for queue in (self.output_queue, self.next_step_queue):
-            queue.send(EofResult(eof.client, emitter_id=SHARED_EMITTER_ID, emitted=eof.emitted, stage=STAGE).to_tlv())
+            queue.send(
+                EofResult(
+                    eof.client,
+                    emitter_id=SHARED_EMITTER_ID,
+                    emitted=eof.emitted,
+                    stage=STAGE,
+                ).to_tlv()
+            )
 
     def process_data_message(self, message, ack, nack):
         try:
@@ -72,18 +84,38 @@ class YearFilter:
             try:
                 year = int(article.date_modified.split("-", 1)[0])
             except (AttributeError, ValueError):
-                logging.error("Invalid date_modified in article: %r", article.date_modified)
+                logging.error(
+                    "Invalid date_modified in article: %r", article.date_modified
+                )
                 # evitamos reencolar para no entrar en un loop infinito
                 continue
 
             if year <= 2020 and article.in_language == "en":
-                before2020.append(Before2020En(article.client, article.url, article.date_modified))
+                before2020.append(
+                    Before2020En(article.client, article.url, article.date_modified)
+                )
             forwarded.append(article)
         # Un batch por salida aunque esté vacío: el receptor cuenta uno por cada
         # batch del Gateway para saber que no le falta nada.
         client = input_result.client
-        self.output_queue.send(BatchResult(client, before2020, f"{input_result.batch_id}.0", emitter_id=SHARED_EMITTER_ID, stage=STAGE).to_tlv())
-        self.next_step_queue.send(BatchResult(client, forwarded, f"{input_result.batch_id}.1", emitter_id=SHARED_EMITTER_ID, stage=STAGE).to_tlv())
+        self.output_queue.send(
+            BatchResult(
+                client,
+                before2020,
+                f"{input_result.batch_id}.0",
+                emitter_id=SHARED_EMITTER_ID,
+                stage=STAGE,
+            ).to_tlv()
+        )
+        self.next_step_queue.send(
+            BatchResult(
+                client,
+                forwarded,
+                f"{input_result.batch_id}.1",
+                emitter_id=SHARED_EMITTER_ID,
+                stage=STAGE,
+            ).to_tlv()
+        )
         ack()
 
     def _forward_abort(self, client_id):

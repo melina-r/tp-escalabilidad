@@ -6,12 +6,16 @@ import threading
 HEARTBEAT_PORT = int(os.getenv("HEARTBEAT_PORT", "9500"))
 PONG = b"PONG"
 
+
 def _create_socket():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", HEARTBEAT_PORT))
     return sock
 
+
 _running = False
+
+
 def _responder_loop(sock):
     """Bloquea en recvfrom sin timeout: no se despierta si no llega nada.
     stop() lo destraba mandándole un datagrama."""
@@ -31,8 +35,10 @@ def _wake_responder():
         if sent != len(b"STOP"):
             logging.warning("Heartbeat: no se pudo despertar al responder")
 
+
 _socket = None
 _thread = None
+
 
 def start():
     global _socket, _thread, _running
@@ -41,6 +47,7 @@ def start():
     _thread = threading.Thread(target=_responder_loop, args=(_socket,), daemon=True)
     _thread.start()
     logging.info(f"Heartbeat responder listening on UDP port {HEARTBEAT_PORT}")
+
 
 def stop():
     global _socket, _thread, _running
@@ -55,5 +62,5 @@ def stop():
     if _socket:
         _socket.close()
         _socket = None
-    
+
     logging.info("Heartbeat responder stopped")
