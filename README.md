@@ -92,19 +92,19 @@ El stack principal queda levantado al terminar la verificación.
 
 Estos enlaces publican resultados de datos agrupados en un único mensaje de
 RabbitMQ: `YearFilter -> Gateway`, `WordCounter -> CountAggregation`,
-`CountAggregation -> Join` y `ArticleWordCounter -> MeanAggregation`.
-El tamaño se configura por flujo mediante `YEAR_FILTER_BATCH_SIZE`,
-`WORD_COUNTER_BATCH_SIZE`, `COUNT_AGGREGATION_BATCH_SIZE` y
-`ARTICLE_WORD_COUNTER_BATCH_SIZE`; todos tienen default `100`. Al completar
-un cliente se publica cualquier batch parcial antes del EOF, que sigue siendo
-un mensaje individual. Los consumidores también aceptan resultados individuales
-para conservar compatibilidad con mensajes existentes. Los tamaños deben ser
-mayores que cero. Se pueden definir en un
-archivo `.env` junto a `docker-compose.yaml`, por ejemplo:
+`CountAggregation -> Join`, `ArticleWordCounter -> MeanAggregation` y
+`YearFilter -> WordCleaner -> {WordCounter, ArticleWordCounter}`.
+
+Las etapas stateless emiten un batch por cada batch del gateway (y por cada
+destino), aunque quede vacío, así que su tamaño es el que el gateway negocia con
+el cliente (`BATCH_SIZE`, default `100`). `COUNT_AGGREGATION_BATCH_SIZE`, también
+con default `100`, define el de `CountAggregation -> Join`; debe ser mayor que
+cero y se puede definir en un archivo `.env` junto a `docker-compose.yaml`:
 
 ```dotenv
-YEAR_FILTER_BATCH_SIZE=100
-WORD_COUNTER_BATCH_SIZE=100
 COUNT_AGGREGATION_BATCH_SIZE=100
-ARTICLE_WORD_COUNTER_BATCH_SIZE=100
 ```
+
+El EOF es un mensaje individual que lleva la cantidad de batches emitidos. Cada
+receptor cierra al cliente cuando juntó esa cantidad, sin que las réplicas tengan
+que coordinarse (ver [common](common/README.md)).

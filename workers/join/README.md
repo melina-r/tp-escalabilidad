@@ -12,8 +12,8 @@ produce las consultas de palabras compartidas y top 20.
   una vez en francés.
 - Selecciona las 20 palabras con mayor conteo total. En caso de empate, ordena
   alfabéticamente.
-- Emite resultados y un EOF al gateway cuando recibe los EOF esperados de las
-  réplicas upstream.
+- Emite resultados y un EOF al gateway cuando recibió el EOF de cada partición de
+  `count_aggregation` y los `emitted` batches que promete cada una.
 
 ## Configuración
 

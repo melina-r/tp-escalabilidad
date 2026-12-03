@@ -10,8 +10,9 @@ Además, reenvia los artículos y eof a la siguiente etapa de pipeline.
 Funcionamiento esperado:
 - Recibe structs de tipo Article y EofResult y los reenvia tal cual.
 - Si recibe un archivo con año <= 2020 debe enviar a la cola de salida un struct Before2020En con url y fecha de modificación.
-- Si recibe un archivo con año > 2020 o idioma distinto de inglés, no debe enviar nada a la cola de salida.
-- Agrupa los resultados de Gateway hasta el límite del batch y vacía el remanente antes del EOF.
+- Si recibe un archivo con año > 2020 o idioma distinto de inglés, no agrega nada a la cola de salida.
+- Por cada batch de entrada emite exactamente un batch por salida, aunque quede vacío, para que el receptor cuente.
+- El EOF se reenvía apenas llega, con el total de batches, sin esperar a las otras réplicas.
 
 """
 
@@ -23,9 +24,10 @@ from common.protocol.partial_results import (
     Article,
     BatchResult,
     Before2020En,
+    ClientAborted,
     EofResult,
+    SHARED_EMITTER_ID,
 )
-from common.utils.eof_token import EofTokenBarrier
 from workers.year_filter.src.main import YearFilter
 
 
@@ -34,9 +36,12 @@ def build_year_filter():
     year_filter.output_queue = FakeQueue()
     year_filter.next_step_queue = FakeQueue()
     year_filter.input_queue = FakeQueue()
-    year_filter.eof_barrier = EofTokenBarrier(0, 1, 1, year_filter.input_queue)
-    year_filter._emitted = {}
     return year_filter
+
+
+def results_of(queue):
+    """Contenido de cada batch enviado (los vacíos quedan como [])."""
+    return [m.results for m in queue.sent_objects if isinstance(m, BatchResult)]
 
 
 def article_bytes(language="en", date_modified="2019-05-10"):
@@ -116,36 +121,34 @@ def test_input_batch_of_articles_emits_one_output_batch():
     assert len(output[0].results) == 2
 
 
-def test_eof_token_is_republished_until_every_replica_saw_it():
+def test_eof_is_forwarded_with_the_total_and_never_republished():
+    """Sin token: la réplica que toma el EOF lo reenvía con el total y no lo
+    vuelve a encolar, aunque se reentregue."""
     year_filter = build_year_filter()
-    year_filter.eof_barrier = EofTokenBarrier(1, 3, 1, year_filter.input_queue)
-    ack_handler = FakeAckHandler()
+    eof = EofResult("client_1", emitter_id=SHARED_EMITTER_ID, emitted=5).to_tlv()
 
-    year_filter.process_data_message(
-        EofResult("client_1", seen=[0]).to_tlv(),
-        ack_handler.ack,
-        ack_handler.nack,
-    )
+    year_filter.process_data_message(eof, lambda: None, lambda: None)
+    year_filter.process_data_message(eof, lambda: None, lambda: None)
 
-    [token] = year_filter.input_queue.sent_objects  # type: ignore
-    assert token.seen == {0, 1}
-    downstream_eof = year_filter.next_step_queue.sent_objects[-1]  # type: ignore
-    assert isinstance(downstream_eof, EofResult)
-    assert downstream_eof.seen == set()
-    assert ack_handler.acked
+    assert year_filter.input_queue.sent_objects == []  # type: ignore
+    for queue in (year_filter.output_queue, year_filter.next_step_queue):
+        for sent in queue.sent_objects:  # type: ignore
+            assert isinstance(sent, EofResult)
+            assert sent.emitter_id == SHARED_EMITTER_ID
+            assert sent.emitted == 5
+            assert sent.stage == "year_filter"
 
 
-def test_already_seen_eof_token_is_not_forwarded_downstream():
+def test_abort_is_forwarded_and_never_republished():
     year_filter = build_year_filter()
-    year_filter.eof_barrier = EofTokenBarrier(0, 2, 1, year_filter.input_queue)
+    abort = ClientAborted("client_1").to_tlv()
 
-    year_filter.process_data_message(
-        EofResult("client_1", seen=[0]).to_tlv(), lambda: None, lambda: None
-    )
+    year_filter.process_data_message(abort, lambda: None, lambda: None)
+    year_filter.process_data_message(abort, lambda: None, lambda: None)
 
-    assert year_filter.output_queue.sent_objects == []  # type: ignore
-    assert year_filter.next_step_queue.sent_objects == []  # type: ignore
-    assert len(year_filter.input_queue.sent_objects) == 1  # type: ignore
+    assert year_filter.input_queue.sent_objects == []  # type: ignore
+    assert all(isinstance(m, ClientAborted) for m in year_filter.next_step_queue.sent_objects)  # type: ignore
+    assert len(year_filter.next_step_queue.sent_objects) == 2  # type: ignore
 
 
 def test_article_from_2021_is_only_emitted_to_next_step_queue():
@@ -159,7 +162,7 @@ def test_article_from_2021_is_only_emitted_to_next_step_queue():
         ack_handler.nack,
     )
 
-    assert year_filter.output_queue.sent_objects == []  # type: ignore
+    assert results_of(year_filter.output_queue) == [[]]  # batch vacío, se cuenta igual
     assert len(year_filter.next_step_queue.sent_objects) == 1  # type: ignore
     assert isinstance(year_filter.next_step_queue.sent_objects[0], BatchResult)
     assert isinstance(year_filter.next_step_queue.sent_objects[0].results[0], Article)
@@ -178,8 +181,7 @@ def test_french_article_is_only_emitted_to_next_step_queue():
         ack_handler.nack,
     )
 
-
-    assert year_filter.output_queue.sent_objects == []  # type: ignore
+    assert results_of(year_filter.output_queue) == [[]]  # batch vacío, se cuenta igual
     assert len(year_filter.next_step_queue.sent_objects) == 1  # type: ignore
     assert isinstance(year_filter.next_step_queue.sent_objects[0], BatchResult)
     assert isinstance(year_filter.next_step_queue.sent_objects[0].results[0], Article)
@@ -191,7 +193,7 @@ def test_eof_is_forwarded_to_both_queues():
     """Test that an EOF message is forwarded to both queues."""
     year_filter = build_year_filter()
     ack_handler = FakeAckHandler()
-    eof = EofResult("client_1").to_tlv()
+    eof = EofResult("client_1", emitter_id=SHARED_EMITTER_ID, emitted=1).to_tlv()
 
     year_filter.process_data_message(eof, ack_handler.ack, ack_handler.nack)
 
@@ -216,8 +218,9 @@ def test_invalid_date_is_handled_without_raising(date_modified):
         ack_handler.nack,
     )
 
-    assert year_filter.output_queue.sent_objects == []  # type: ignore
-    assert year_filter.next_step_queue.sent_objects == []  # type: ignore
+    # El artículo se descarta, pero cada salida recibe su batch (vacío).
+    assert results_of(year_filter.output_queue) == [[]]
+    assert results_of(year_filter.next_step_queue) == [[]]
     assert ack_handler.acked
     assert not ack_handler.nacked
 

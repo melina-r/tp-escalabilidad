@@ -3,12 +3,12 @@
 Count Aggregation Tests
 Este worker se encarga de recibir los WordCount y agregarlos por palabra, generando un struct WordCount con la cantidad total de apariciones de cada palabra y el idioma en el que fue encontrada.
 
-Debe esperar a recibir un Eof de cada WordCounter antes de emitir los resultados a la cola de salida.
+Debe esperar a recibir los EOF esperados y todos los batches que prometen antes de emitir los resultados a la cola de salida.
 
 Funcionamiento esperado:
 - Recibe structs de tipo WordCount y EofResult.
 - Para cada WordCount, acumula la cantidad de apariciones por palabra y actualiza el registro de idiomas.
-- Al recibir un EofResult, verifica si ya recibió un Eof de todos los WordCounter. Si es así, emite un struct WordCount por cada palabra contada.
+- Al recibir un EofResult, verifica si ya recibió los EOF esperados y todos los batches que prometen. Si es así, emite un struct WordCount por cada palabra contada.
 
 """
 import pytest

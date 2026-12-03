@@ -9,7 +9,6 @@ from nltk.corpus import stopwords
 from common import middleware
 from common.protocol import partial_results
 from common.utils import heartbeat
-from common.utils.eof_token import EofTokenBarrier
 from common.utils.logger import setup_logging
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
@@ -21,9 +20,6 @@ BATCH_SIZE = int(os.getenv("CLEANER_BATCH_SIZE", "100"))
 WORD_PATTERN = re.compile(r"\b\w+\b")
 NUMBER_PATTERN = re.compile(r"[+-]?((\d+\.?\d*)|(\.\d+))")
 STOP_WORDS = set(stopwords.words("english")) | set(stopwords.words("french"))
-UPSTREAM_AMOUNT = int(os.getenv("UPSTREAM_AMOUNT", "4"))
-WORD_CLEANER_AMOUNT = int(os.getenv("WORD_CLEANER_AMOUNT", "1"))
-ID = int(os.getenv("ID", "0"))
 
 
 def extract_non_stopwords(abstract):
@@ -50,10 +46,6 @@ class WordCleaner:
             if output_article_counter is None
             else output_article_counter
         )
-        self.eof_barrier = EofTokenBarrier(
-            ID, WORD_CLEANER_AMOUNT, UPSTREAM_AMOUNT, self.input_queue
-        )
-        self._emitted = {}
 
     def process_data_message(self, body, ack, nack):
         try:
@@ -64,18 +56,10 @@ class WordCleaner:
             return
 
         if isinstance(result, partial_results.ClientAborted):
-            self._emitted.pop(result.client, None)
-            self.eof_barrier.on_abort(result, self._forward_abort)
-            ack()
-            return
-
-        if self.eof_barrier.is_aborted(result.client):
-            ack()
-            return
-
-        if isinstance(result, partial_results.EofResult):
-            logging.info("Received EOF token")
-            self.eof_barrier.on_token(result, self._forward_eof)
+            self._forward_abort(result.client)
+        elif isinstance(result, partial_results.EofResult):
+            logging.info(f"[WORD_CLEANER] EOF del cliente {result.client}")
+            self._forward_eof(result)
         elif isinstance(result, partial_results.BatchResult):
             outs = []
             for article in result.results:
@@ -89,23 +73,30 @@ class WordCleaner:
                     article.client, article.in_language, article.url, year, words
                 )
                 outs.append(out)
-            if outs:
-                batch_id = f"{result.batch_id}.0"
-                payload = partial_results.BatchResult(
-                    result.client, outs, batch_id, emitter_id=ID
-                ).to_tlv()
-                self.output_word_counter.send(payload)
-                self.output_article_counter.send(payload)
-                self._emitted.setdefault(result.client, set()).add(batch_id)
+            # Siempre un batch, aunque esté vacío: el receptor cuenta uno por
+            # cada batch del Gateway.
+            payload = partial_results.BatchResult(
+                result.client,
+                outs,
+                f"{result.batch_id}.0",
+                emitter_id=partial_results.SHARED_EMITTER_ID,
+            ).to_tlv()
+            self.output_word_counter.send(payload)
+            self.output_article_counter.send(payload)
         else:
             logging.error(f"Unknown message type: {type(result)}")
             ack()
             return
         ack()
 
-    def _forward_eof(self, client_id):
-        n = len(self._emitted.pop(client_id, ()))
-        eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=n).to_tlv()
+    def _forward_eof(self, eof_in):
+        """Reenvía el EOF sin esperar a las otras réplicas: el receptor cierra
+        cuando juntó `emitted` batches, lleguen antes o después del EOF."""
+        eof = partial_results.EofResult(
+            eof_in.client,
+            emitter_id=partial_results.SHARED_EMITTER_ID,
+            emitted=eof_in.emitted,
+        ).to_tlv()
         self.output_article_counter.send(eof)
         self.output_word_counter.send(eof)
 

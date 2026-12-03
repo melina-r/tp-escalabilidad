@@ -7,7 +7,6 @@ from zlib import crc32
 from common import middleware
 from common.protocol import partial_results
 from common.utils import heartbeat
-from common.utils.eof_token import EofTokenBarrier
 from common.utils.logger import setup_logging
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")
@@ -15,22 +14,13 @@ INPUT_QUEUE = os.getenv("INPUT_QUEUE", "words_queue")
 AGGREGATION_AMOUNT = int(os.getenv("AGGREGATION_AMOUNT", "2"))
 AGGREGATION_PREFIX = os.getenv("AGGREGATION_PREFIX", "count_aggregation")
 BATCH_SIZE = int(os.getenv("WORD_COUNTER_BATCH_SIZE", "100"))
-WORD_CLEANER_AMOUNT = int(os.getenv("WORD_CLEANER_AMOUNT", "1"))
-WORD_COUNTER_AMOUNT = int(os.getenv("WORD_COUNTER_AMOUNT", "1"))
-ID = int(os.getenv("ID", "0"))
 
 
 class WordCounter:
     def __init__(self, output_queue=None, input_queue=None):
         if BATCH_SIZE < 1:
             raise ValueError("WORD_COUNTER_BATCH_SIZE must be greater than zero")
-        self.input_queue = input_queue or middleware.MessageMiddlewareQueueRabbitMQ(
-            MOM_HOST, INPUT_QUEUE
-        )
-        self.eof_barrier = EofTokenBarrier(
-            ID, WORD_COUNTER_AMOUNT, WORD_CLEANER_AMOUNT, self.input_queue
-        )
-        self._emitted = {}
+        self.input_queue = input_queue or middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, INPUT_QUEUE)
         if output_queue is not None:
             self.data_output_exchange = [output_queue]
         else:
@@ -45,12 +35,13 @@ class WordCounter:
                     )
                 )
 
-    def _process_eof(self, client_id):
-        batches = self._emitted.pop(client_id, {})
-        for target, data_output_exchange in enumerate(self.data_output_exchange):
-            eof = partial_results.EofResult(
-                client_id, emitter_id=ID, emitted=len(batches.get(target, set()))
-            ).to_tlv()
+    def _forward_eof(self, eof_in):
+        """Reenvía el EOF a todas las particiones sin esperar a las otras
+        réplicas: cada partición cierra cuando juntó `emitted` batches."""
+        eof = partial_results.EofResult(
+            eof_in.client, emitter_id=partial_results.SHARED_EMITTER_ID, emitted=eof_in.emitted
+        ).to_tlv()
+        for data_output_exchange in self.data_output_exchange:
             data_output_exchange.send(eof)
 
     def process_data_message(self, body, ack, nack):
@@ -62,21 +53,12 @@ class WordCounter:
             return
 
         if isinstance(result, partial_results.ClientAborted):
-            self._emitted.pop(result.client, None)
-            self.eof_barrier.on_abort(result, self._forward_abort)
-            ack()
-            return
-
-        if self.eof_barrier.is_aborted(result.client):
-            ack()
-            return
-
-        if isinstance(result, partial_results.EofResult):
-            logging.info("Received EOF token")
-            self.eof_barrier.on_token(result, self._process_eof)
-
+            self._forward_abort(result.client)
+        elif isinstance(result, partial_results.EofResult):
+            logging.info(f"[WORD_COUNTER] EOF del cliente {result.client}")
+            self._forward_eof(result)
         elif isinstance(result, partial_results.BatchResult):
-            logging.info("Received cleaned words")
+            logging.debug("Received cleaned words")
             items_by_target = {}
             for cleaned in result.results:
                 if not isinstance(cleaned, partial_results.CleanedWords):
@@ -89,16 +71,13 @@ class WordCounter:
                         self.data_output_exchange
                     )
                     items_by_target.setdefault(target, []).append(wc)
-            for target, items in items_by_target.items():
-                batch_id = f"{result.batch_id}.{target}"
-                self.data_output_exchange[target].send(
-                    partial_results.BatchResult(
-                        result.client, items, batch_id, emitter_id=ID
-                    ).to_tlv()
-                )
-                self._emitted.setdefault(result.client, {}).setdefault(
-                    target, set()
-                ).add(batch_id)
+            # Un batch a CADA partición, aunque no le toque ninguna palabra: cada
+            # una cuenta uno por cada batch del Gateway para saber que no le falta nada.
+            for target, data_output_exchange in enumerate(self.data_output_exchange):
+                data_output_exchange.send(partial_results.BatchResult(
+                    result.client, items_by_target.get(target, []), f"{result.batch_id}.{target}",
+                    emitter_id=partial_results.SHARED_EMITTER_ID,
+                ).to_tlv())
         else:
             logging.error(f"Unknown message type: {type(result)}")
             ack()

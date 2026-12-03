@@ -8,7 +8,7 @@ El flujo esperado es:
 2. El worker YearFilter lo reenvía al worker WordCleaner.
 3. El worker WordCleaner elimina stopwords, parsea a minúsculas y separa las palabras. Luego, envía un struct CleanedWords con la lista de palabras al worker ArticleWordCounter.
 4. El worker ArticleWordCounter acumula la cantidad de palabras por artículo y envía un struct ArticleWordCoun con la cantidad de palabras al worker MeanAggregation.
-5. Si el artículo es del 2020 o anterior, el worker MeanAggregation acumula la cantidad de palabras y la cantidad de artículos. Al recibir un EofResult de cada ArticleWordCounter, emite un struct LongArticles por cada artículo creado a partir del 2021 cuya cantidad de palabras en el abstract sea superior al promedio de palabras de abstract de todos los artículos escritos hasta el 2020 inclusive. Luego, envía este struct al gateway.
+5. Si el artículo es del 2020 o anterior, el worker MeanAggregation acumula la cantidad de palabras y la cantidad de artículos. Al recibir el EofResult y todos los batches que promete, emite un struct LongArticles por cada artículo creado a partir del 2021 cuya cantidad de palabras en el abstract sea superior al promedio de palabras de abstract de todos los artículos escritos hasta el 2020 inclusive. Luego, envía este struct al gateway.
 
 Como ejecutar el test:
 docker compose up -d --build
@@ -69,7 +69,7 @@ def test_long_articles():
         for seq, article in enumerate(articles):
             ext.send_msg(client, ext.MsgType.ARTICLE_BATCH, seq, [article])
 
-        ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
+        ext.send_msg(client, ext.MsgType.END_OF_UPLOAD, len(articles))
 
         ack_msg = []
 
@@ -87,5 +87,5 @@ def test_long_articles():
                 if query_id == 5:
                     results.append([fields[0], int(fields[1])])
 
-    assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_RECORDS
+    assert len(ack_msg) == len(articles) + 1  # +1 for END_OF_UPLOAD
     assert results == [["https://example.com/recent-long", 4]]

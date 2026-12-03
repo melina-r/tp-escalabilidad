@@ -29,7 +29,7 @@ def _run_client(articles, out):
         ext.client_hello(client, str(uuid.uuid4()))
         for seq, article in enumerate(articles):
             ext.send_msg(client, ext.MsgType.ARTICLE_BATCH, seq, [article])
-        ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
+        ext.send_msg(client, ext.MsgType.END_OF_UPLOAD, len(articles))
         while True:
             message_type, body = ext.recv_msg(client)
             if message_type == ext.MsgType.END_OF_RECORDS:

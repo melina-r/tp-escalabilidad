@@ -247,7 +247,9 @@ class Client:
                         self.state.save()
                 seq += 1
 
-        self._send_and_wait(ext.MsgType.END_OF_RECORDS)
+        # seq = cantidad total de batches: el pipeline cierra al cliente cuando
+        # cada etapa juntó esa cantidad.
+        self._send_and_wait(ext.MsgType.END_OF_UPLOAD, seq)
         run["uploaded"] = True
         self.state.save()
 

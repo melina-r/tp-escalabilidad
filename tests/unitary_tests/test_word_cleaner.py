@@ -9,7 +9,8 @@ Funcionamiento esperado:
 - Recibe structs de tipo Article y EofResult.
 - Para cada Article, limpia las palabras del abstract y genera un struct CleanedWords con la lista de palabras únicas.
 - Para cada EofResult, lo reenvía a la cola de salida.
-- Si recibe un artículo con idioma no soportado, no debe enviar nada a la cola de salida pero debe confirmar el mensaje.
+- Por cada batch de entrada emite exactamente un batch (aunque quede vacío), para que el receptor pueda contar.
+- El EOF se reenvía apenas llega, con el total de batches, sin esperar a las otras réplicas.
 - Si recibe un artículo con palabras duplicadas, debe emitirlas solo una vez en la lista de palabras únicas.
 - Si recibe un artículo con números, debe filtrar los números y no incluirlos en la lista de palabras únicas.
 - Los stopwords deben ser eliminados y las palabras deben ser normalizadas a minúsculas.
@@ -17,7 +18,14 @@ Funcionamiento esperado:
 """
 import pytest
 
-from common.protocol.partial_results import Article, BatchResult, CleanedWords, EofResult
+from common.protocol.partial_results import (
+    Article,
+    BatchResult,
+    CleanedWords,
+    ClientAborted,
+    EofResult,
+    SHARED_EMITTER_ID,
+)
 from tests.utils.fakes import FakeAckHandler, FakeQueue
 from workers.word_cleaner.src.main import WordCleaner
 import workers.word_cleaner.src.main as cleaner_main
@@ -26,9 +34,6 @@ import workers.word_cleaner.src.main as cleaner_main
 @pytest.fixture
 def word_cleaner_setup(monkeypatch):
     """Fixture que crea las colas fake y la instancia de WordCleaner."""
-    monkeypatch.setattr(cleaner_main, "UPSTREAM_AMOUNT", 1)
-    monkeypatch.setattr(cleaner_main, "WORD_CLEANER_AMOUNT", 1)
-    monkeypatch.setattr(cleaner_main, "ID", 0)
     word_counter_queue = FakeQueue()
     article_word_counter_queue = FakeQueue()
     ack_handler = FakeAckHandler()
@@ -163,8 +168,9 @@ def test_word_duplicates_are_not_removed(word_cleaner_setup):
     )
 
 
-def test_word_cleaner_unsupported_language_emits_nothing(word_cleaner_setup):
-    """Test that the WordCleaner does not emit anything for unsupported languages."""
+def test_word_cleaner_unsupported_language_emits_an_empty_batch(word_cleaner_setup):
+    """Un idioma no soportado no produce palabras, pero el batch sale igual (vacío)
+    para que el receptor cuente uno por cada batch del Gateway."""
     worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
 
     article = Article(
@@ -181,19 +187,22 @@ def test_word_cleaner_unsupported_language_emits_nothing(word_cleaner_setup):
         body=BatchResult("client_1", [article], "test/0").to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
 
-    # Debe confirmar el mensaje pero sin enviarlo a los siguientes workers
     assert ack_handler.acked is True
-    assert len(word_counter_q.sent_objects) == 0
-    assert len(article_word_counter_q.sent_objects) == 0
+    for queue in (word_counter_q, article_word_counter_q):
+        assert len(queue.sent_objects) == 1
+        batch = queue.sent_objects[0]
+        assert isinstance(batch, BatchResult)
+        assert batch.results == []
+        assert batch.batch_id == "test/0.0"
+        assert batch.emitter_id == SHARED_EMITTER_ID
 
 
 def test_word_cleaner_eof_propagation(word_cleaner_setup):
     """Test that the WordCleaner correctly propagates EOF messages to both output queues."""
     worker, word_counter_q, article_word_counter_q, ack_handler = word_cleaner_setup
 
-    eof_msg = EofResult(client="client_1")
+    eof_msg = EofResult(client="client_1", emitter_id=SHARED_EMITTER_ID, emitted=7)
 
-    # Con UPSTREAM_AMOUNT=1 y una sola réplica, el token cierra al cliente
     worker.process_data_message(
         body=eof_msg.to_tlv(), ack=ack_handler.ack, nack=ack_handler.nack
     )
@@ -202,25 +211,24 @@ def test_word_cleaner_eof_propagation(word_cleaner_setup):
 
     assert len(word_counter_q.sent_objects) == 1
     assert len(article_word_counter_q.sent_objects) == 1
-    assert isinstance(word_counter_q.sent_objects[0], EofResult)
-    assert isinstance(article_word_counter_q.sent_objects[0], EofResult)
+    for queue in (word_counter_q, article_word_counter_q):
+        eof = queue.sent_objects[0]
+        assert isinstance(eof, EofResult)
+        assert eof.emitter_id == SHARED_EMITTER_ID
+        assert eof.emitted == 7
 
 
-def test_word_cleaner_waits_for_every_upstream_eof(monkeypatch):
-    """Con 2 year filters upstream, el cliente cierra recién con el segundo token."""
-    monkeypatch.setattr(cleaner_main, "UPSTREAM_AMOUNT", 2)
-    monkeypatch.setattr(cleaner_main, "WORD_CLEANER_AMOUNT", 2)
-    monkeypatch.setattr(cleaner_main, "ID", 0)
-    word_counter_q = FakeQueue()
-    worker = WordCleaner(
-        input_queue=FakeQueue(),
-        output_word_counter=word_counter_q,
-        output_article_counter=FakeQueue(),
-    )
+def test_word_cleaner_never_republishes_to_its_own_input(word_cleaner_setup):
+    """Sin token: ni el EOF ni el abort vuelven a la cola de entrada, aunque se
+    reentreguen. Es lo que evitaba el busy wait de la barrera."""
+    worker, word_counter_q, _, _ = word_cleaner_setup
+    eof = EofResult("client_1", emitter_id=SHARED_EMITTER_ID, emitted=3).to_tlv()
+    abort = ClientAborted("client_2").to_tlv()
+    for body in (eof, eof, abort, abort):
+        worker.process_data_message(body, lambda: None, lambda: None)
 
-    worker.process_data_message(EofResult("client_1", emitter_id=0).to_tlv(), lambda: None, lambda: None)
-    assert word_counter_q.sent_objects == []
-    assert worker.input_queue.sent_objects[0].seen == {0}
-
-    worker.process_data_message(EofResult("client_1", emitter_id=1).to_tlv(), lambda: None, lambda: None)
-    assert isinstance(word_counter_q.sent_objects[-1], EofResult)
+    assert worker.input_queue.sent_objects == []
+    # Los duplicados salen duplicados: los deduplica el receptor por ID.
+    assert [type(m) for m in word_counter_q.sent_objects] == [
+        EofResult, EofResult, ClientAborted, ClientAborted
+    ]

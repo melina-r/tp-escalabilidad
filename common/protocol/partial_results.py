@@ -45,21 +45,27 @@ class PartialResult(ABC):
         return deserialize_string(client_id_bytes)
 
 
+# Las réplicas de una etapa stateless son intercambiables y comparten la cola
+# de entrada, así que se presentan todas con este mismo emitter_id: para el
+# receptor son un único emisor que promete `emitted` batches (uno por cada batch
+# del Gateway) y los entrega con batch_id distintos.
+SHARED_EMITTER_ID = 0
+
+
 class EofResult(PartialResult):
     """EOF de un cliente.
 
-    `seen` contiene los ids de las réplicas de la etapa consumidora que ya
-    procesaron este EOF. Se usa para hacer circular el EOF como token por la
-    cola de entrada compartida (ver common/utils/eof_token.py). Un EOF recién
-    emitido hacia la etapa siguiente siempre sale con `seen` vacío.
+    `emitted` es la cantidad de batches que el receptor tiene que juntar de
+    este emisor antes de cerrar al cliente. En las etapas stateless es el total
+    de batches del Gateway (viaja sin cambios); en las stateful, lo que emitió
+    esa partición.
 
     `stage` nombra la etapa emisora: los `emitter_id` se repiten entre etapas
-    (year_filter_0, join_0...), así que el gateway cuenta (stage, emitter_id).
+    (year_filter, join_0...), así que el gateway cuenta (stage, emitter_id).
     """
 
-    def __init__(self, client, seen=(), emitter_id=-1, emitted=None, stage=None):
+    def __init__(self, client, emitter_id=-1, emitted=None, stage=None):
         super().__init__(client)
-        self.seen = set(seen)
         self.emitter_id = emitter_id
         self.emitted = emitted
         self.stage = stage
@@ -72,19 +78,14 @@ class EofResult(PartialResult):
             fields.append((FieldType.EMITTED_COUNT, self.emitted))
         if self.stage is not None:
             fields.append((FieldType.STAGE, self.stage))
-        fields.extend([(FieldType.REPLICA_ID, replica_id) for replica_id in self.seen])
         return serialize_result(TypeResult.EOF, fields)
 
     @staticmethod
     def from_bytes(data, client=None):
         fields = deserialize_result(data, TypeResult.EOF)
         values = dict(fields)
-        seen = [
-            value for field_type, value in fields if field_type == FieldType.REPLICA_ID
-        ]
         return EofResult(
             values[FieldType.CLIENT_ID],
-            seen,
             values.get(FieldType.EMITTER_ID, -1),
             values.get(FieldType.EMITTED_COUNT),
             values.get(FieldType.STAGE),
@@ -94,8 +95,10 @@ class EofResult(PartialResult):
 class BatchResult(PartialResult):
     def __init__(self, client, results, batch_id, emitter_id=-1, stage=None):
         super().__init__(client)
-        if not results:
-            raise ValueError("BatchResult must contain at least one result")
+        # Un batch vacío es válido: las etapas stateless emiten uno por cada
+        # batch de entrada aunque no quede nada, para que el receptor cuente.
+        if results is None:
+            raise ValueError("BatchResult needs a results list")
         if any(
             not isinstance(result, PartialResult)
             or isinstance(result, (EofResult, BatchResult))
@@ -304,26 +307,20 @@ class LongArticle(PartialResult):
 
 
 class ClientAborted(PartialResult):
-    """El gateway dio por perdido al cliente: cada etapa descarta su estado y reenvía.
+    """El gateway dio por perdido al cliente: cada etapa lo reenvía y las
+    stateful descartan su estado."""
 
-    Circula como token igual que EofResult (ver `seen` ahí)."""
-
-    def __init__(self, client, seen=()):
+    def __init__(self, client):
         super().__init__(client)
-        self.seen = set(seen)
 
     def to_tlv(self):
         fields = [(FieldType.CLIENT_ID, self.client)]
-        fields.extend((FieldType.REPLICA_ID, replica_id) for replica_id in self.seen)
         return serialize_result(TypeResult.CLIENT_ABORTED, fields)
 
     @staticmethod
     def from_bytes(data):
         fields = deserialize_result(data, TypeResult.CLIENT_ABORTED)
-        seen = [
-            value for field_type, value in fields if field_type == FieldType.REPLICA_ID
-        ]
-        return ClientAborted(dict(fields)[FieldType.CLIENT_ID], seen)
+        return ClientAborted(dict(fields)[FieldType.CLIENT_ID])
 
 
 class CleanedWords(PartialResult):

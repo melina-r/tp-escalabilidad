@@ -4,6 +4,7 @@ import signal
 
 from common.middleware.middleware_rabbitmq import MessageMiddlewareQueueRabbitMQ
 from common.protocol.partial_results import (
+    SHARED_EMITTER_ID,
     Article,
     BatchResult,
     Before2020En,
@@ -12,17 +13,14 @@ from common.protocol.partial_results import (
     from_bytes,
 )
 from common.utils import heartbeat
-from common.utils.eof_token import EofTokenBarrier
 from common.utils.logger import setup_logging
 
 MOM_HOST = os.environ.get("MOM_HOST", "localhost")
 INPUT_QUEUE = os.environ.get("INPUT_QUEUE", "year_filter_input")
 OUTPUT_QUEUE = os.environ.get("OUTPUT_QUEUE", "year_filter_output")
 NEXT_STEP_QUEUE = os.environ.get("NEXT_STEP_QUEUE", "next_step_queue")
-YEAR_FILTER_AMOUNT = int(os.environ.get("YEAR_FILTER_AMOUNT", "1"))
-UPSTREAM_AMOUNT = int(os.environ.get("UPSTREAM_AMOUNT", "1"))
 BATCH_SIZE = int(os.environ.get("YEAR_FILTER_BATCH_SIZE", "100"))
-ID = int(os.environ.get("YEAR_FILTER_ID", os.environ.get("ID", "0")))
+STAGE = "year_filter"
 
 
 class YearFilter:
@@ -38,30 +36,19 @@ class YearFilter:
         self.next_step_queue = next_step_queue or MessageMiddlewareQueueRabbitMQ(
             MOM_HOST, NEXT_STEP_QUEUE
         )
-        self.eof_barrier = EofTokenBarrier(
-            ID, YEAR_FILTER_AMOUNT, UPSTREAM_AMOUNT, self.input_queue
-        )
-        self._emitted = {}
 
-    def _finish_client(self, client_id):
-        """Esta réplica ya procesó todos los artículos del cliente: cerrar."""
-        counts = self._emitted.pop(client_id, {})
-        self.output_queue.send(
-            EofResult(
-                client_id,
-                emitter_id=ID,
-                emitted=len(counts.get("out", ())),
-                stage="year_filter",
-            ).to_tlv()
-        )
-        self.next_step_queue.send(
-            EofResult(
-                client_id,
-                emitter_id=ID,
-                emitted=len(counts.get("next", ())),
-                stage="year_filter",
-            ).to_tlv()
-        )
+    def _forward_eof(self, eof):
+        """Reenvía el EOF sin esperar a las otras réplicas: el receptor cierra
+        cuando juntó `eof.emitted` batches, lleguen antes o después del EOF."""
+        for queue in (self.output_queue, self.next_step_queue):
+            queue.send(
+                EofResult(
+                    eof.client,
+                    emitter_id=SHARED_EMITTER_ID,
+                    emitted=eof.emitted,
+                    stage=STAGE,
+                ).to_tlv()
+            )
 
     def process_data_message(self, message, ack, nack):
         try:
@@ -72,17 +59,12 @@ class YearFilter:
             return
 
         if isinstance(input_result, ClientAborted):
-            self._emitted.pop(input_result.client, None)
-            self.eof_barrier.on_abort(input_result, self._forward_abort)
-            ack()
-            return
-
-        if self.eof_barrier.is_aborted(input_result.client):
+            self._forward_abort(input_result.client)
             ack()
             return
 
         if isinstance(input_result, EofResult):
-            self.eof_barrier.on_token(input_result, self._finish_client)
+            self._forward_eof(input_result)
             ack()
             return
 
@@ -114,34 +96,27 @@ class YearFilter:
                     Before2020En(article.client, article.url, article.date_modified)
                 )
             forwarded.append(article)
-        if before2020:
-            batch_id = f"{input_result.batch_id}.0"
-            self.output_queue.send(
-                BatchResult(
-                    input_result.client,
-                    before2020,
-                    batch_id,
-                    emitter_id=ID,
-                    stage="year_filter",
-                ).to_tlv()
-            )
-            self._emitted.setdefault(input_result.client, {}).setdefault(
-                "out", set()
-            ).add(batch_id)
-        if forwarded:
-            batch_id = f"{input_result.batch_id}.1"
-            self.next_step_queue.send(
-                BatchResult(
-                    input_result.client,
-                    forwarded,
-                    batch_id,
-                    emitter_id=ID,
-                    stage="year_filter",
-                ).to_tlv()
-            )
-            self._emitted.setdefault(input_result.client, {}).setdefault(
-                "next", set()
-            ).add(batch_id)
+        # Un batch por salida aunque esté vacío: el receptor cuenta uno por cada
+        # batch del Gateway para saber que no le falta nada.
+        client = input_result.client
+        self.output_queue.send(
+            BatchResult(
+                client,
+                before2020,
+                f"{input_result.batch_id}.0",
+                emitter_id=SHARED_EMITTER_ID,
+                stage=STAGE,
+            ).to_tlv()
+        )
+        self.next_step_queue.send(
+            BatchResult(
+                client,
+                forwarded,
+                f"{input_result.batch_id}.1",
+                emitter_id=SHARED_EMITTER_ID,
+                stage=STAGE,
+            ).to_tlv()
+        )
         ack()
 
     def _forward_abort(self, client_id):

@@ -17,15 +17,23 @@ _running = False
 
 
 def _responder_loop(sock):
-
+    """Bloquea en recvfrom sin timeout: no se despierta si no llega nada.
+    stop() lo destraba mandándole un datagrama."""
     while _running:
         try:
             data, address = sock.recvfrom(1024)
-            sock.sendto(PONG, address)
-        except socket.timeout:
-            continue
+            if _running:
+                sock.sendto(PONG, address)
         except OSError:
             break
+
+
+def _wake_responder():
+    """Destraba el recvfrom del hilo con un datagrama propio."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as waker:
+        sent = waker.sendto(b"STOP", ("127.0.0.1", HEARTBEAT_PORT))
+        if sent != len(b"STOP"):
+            logging.warning("Heartbeat: no se pudo despertar al responder")
 
 
 _socket = None
@@ -35,7 +43,6 @@ _thread = None
 def start():
     global _socket, _thread, _running
     _socket = _create_socket()
-    _socket.settimeout(0.5)
     _running = True
     _thread = threading.Thread(target=_responder_loop, args=(_socket,), daemon=True)
     _thread.start()
@@ -46,7 +53,11 @@ def stop():
     global _socket, _thread, _running
     _running = False
     if _thread:
-        _thread.join()
+        try:
+            _wake_responder()
+        except OSError:
+            logging.exception("Heartbeat: error al despertar al responder")
+        _thread.join(timeout=1.0)
         _thread = None
     if _socket:
         _socket.close()

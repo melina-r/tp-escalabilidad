@@ -24,7 +24,7 @@ def article_word_counter_setup():
 
 
 def drive_eof(worker, client_id):
-    """Simula la llegada del token EOF (una réplica, un upstream)."""
+    """Simula la llegada del EOF del cliente."""
     worker.process_data_message(EofResult(client_id).to_tlv(), lambda: None, lambda: None)
 
 

@@ -267,13 +267,15 @@ def test_each_client_message_is_one_batch_with_the_clients_seq(gateway, pair, mo
     article = list(zip(ARTICLE_COLS, ["abs", "2019-01-01", "2020-06-11", "en", "n", "http://a"]))
     # seq 7 a propósito: el id sale del cliente, no de un contador del gateway.
     ext.send_msg(client, ext.MsgType.ARTICLE_BATCH, 7, [article, article])
-    ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
+    ext.send_msg(client, ext.MsgType.END_OF_UPLOAD, 8)
 
     gateway.handle_client_request(server, "c1")
 
     batch, eof = (partial_results.from_bytes(m) for m in published)
     assert (batch.batch_id, len(batch.results)) == ("gateway/7", 2)
     assert isinstance(eof, EofResult)
+    # El EOF lleva el total que informa el cliente: cada etapa cuenta contra eso.
+    assert (eof.emitter_id, eof.emitted) == (partial_results.SHARED_EMITTER_ID, 8)
     assert [ext.recv_msg(client) for _ in range(2)] == [(ext.MsgType.ACK, None)] * 2
 
 
@@ -447,5 +449,5 @@ def test_request_reports_whether_the_upload_was_cut(gateway, pair, aborts):
     client, server = socket.socketpair()
     with client:
         gateway.MessageMiddlewareQueueRabbitMQ.send = lambda self, data: None
-        ext.send_msg(client, ext.MsgType.END_OF_RECORDS)
+        ext.send_msg(client, ext.MsgType.END_OF_UPLOAD, 0)
         assert gateway.handle_client_request(server, CLIENT) is False

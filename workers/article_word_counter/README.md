@@ -10,11 +10,13 @@ limpio y enruta esos conteos por cliente a `mean_aggregation`.
   del abstract cuentan una sola vez.
 - Asigna todos los artículos de un cliente a la misma réplica de agregación
   usando CRC32 del ID del cliente.
-- Emite `ArticleWordCount` con URL, cantidad de palabras y año. Al completar la
-  barrera EOF, envía el EOF a la réplica asignada.
-
-El EOF circula entre las réplicas del worker hasta que todas recibieron los EOF
-de los cleaners upstream.
+- Emite `ArticleWordCount` con URL, cantidad de palabras y año.
+- Por cada batch de entrada emite exactamente un batch a esa partición, aunque quede
+  vacío: el receptor los cuenta para saber que no le falta ninguno.
+- La réplica que toma el EOF lo reenvía a la partición del cliente con el mismo
+  total de batches (`emitted`); no se espera a las otras réplicas porque el receptor cierra
+  al cliente por conteo de batches, lleguen antes o después del EOF.
+- `ClientAborted` se reenvía a la partición del cliente.
 
 ## Configuración
 
@@ -26,15 +28,12 @@ Los valores de Compose corresponden al compose principal, ubicado en la raíz.
 | `INPUT_QUEUE` | `article_words_queue` | `article_words_queue` | Cola de `CleanedWords`. |
 | `AGGREGATION_AMOUNT` | `2` | `2` | Número de réplicas de `mean_aggregation`. |
 | `AGGREGATION_PREFIX` | `mean_aggregation` | `mean_aggregation` | Prefijo del exchange y colas de agregación. |
-| `WORD_CLEANER_AMOUNT` | `1` | `4` | Réplicas upstream cuyos EOF debe recibir la barrera. |
-| `ARTICLE_WORD_COUNTER_AMOUNT` | `1` | `2` | Cantidad de réplicas de este worker. |
-| `ID` | `0` | `0`–`1` | Identificador único de esta réplica. |
-| `STATE_DIR` | No definido | `/state` | Directorio para el estado durable de la barrera EOF. |
 | `HEARTBEAT_PORT` | `9500` | `9500` | Puerto UDP del responder de heartbeat. |
 
 `AGGREGATION_AMOUNT` y `AGGREGATION_PREFIX` deben coincidir con
-`mean_aggregation`; el número de réplicas y los IDs también deben ser
-consistentes con `ARTICLE_WORD_COUNTER_AMOUNT`.
+`mean_aggregation`. El worker no guarda estado ni necesita ID: todas las réplicas
+se presentan con `SHARED_EMITTER_ID`. Si cambia su cantidad, sólo hay que
+actualizar `MONITORED_NODES` del monitor.
 
 ## Ejecución y pruebas
 

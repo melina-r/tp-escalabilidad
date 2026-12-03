@@ -8,7 +8,7 @@
 - Entrada: exchange `AGGREGATION_PREFIX`, en la cola correspondiente a su ID.
 - Acumula el total y los conteos por idioma (`en` y `fr`) de cada palabra.
 - Persiste el estado y deduplica batches con `StatefulNode`.
-- Cuando recibe los EOF esperados, ordena las palabras, las divide en batches
+- Cuando recibió el EOF y los `emitted` batches que promete, ordena las palabras, las divide en batches
   y las enruta a una réplica de `join` usando CRC32 del ID del cliente.
 - Emite un EOF con la cantidad de batches publicados.
 
@@ -20,7 +20,7 @@ Los valores de Compose corresponden al compose principal, ubicado en la raíz.
 | --- | --- | --- | --- |
 | `ID` | `0` | `0`–`1` | Identificador único de esta réplica. |
 | `MOM_HOST` | `localhost` | `rabbitmq` | Host del broker RabbitMQ. |
-| `UPSTREAM_AMOUNT` | `0` | `2` | Cantidad de réplicas upstream cuyos EOF debe recibir. |
+| `UPSTREAM_AMOUNT` | `0` | `1` | Emisores cuyos EOF debe recibir. Es `1` porque las réplicas de `word_counter` comparten `SHARED_EMITTER_ID`. |
 | `AGGREGATION_PREFIX` | `count_aggregation` | `count_aggregation` | Exchange de entrada; también define la cola por réplica. |
 | `COUNT_AGGREGATION_BATCH_SIZE` | `100` | `100` | Máximo de palabras por batch de salida; debe ser mayor que cero. |
 | `OUTPUT_EXCHANGE` | `join` | `join` | Exchange donde publica los conteos agregados. |
@@ -29,8 +29,8 @@ Los valores de Compose corresponden al compose principal, ubicado en la raíz.
 | `CHECKPOINT_INTERVAL` | `100` | `100` | Mensajes procesados entre checkpoints. |
 | `HEARTBEAT_PORT` | `9500` | `9500` | Puerto UDP del responder de heartbeat. |
 
-`UPSTREAM_AMOUNT`, `JOIN_AMOUNT` y los IDs deben corresponder al número de
-réplicas realmente desplegadas.
+`JOIN_AMOUNT` y los IDs deben corresponder a las réplicas realmente desplegadas.
+`UPSTREAM_AMOUNT` no depende de la cantidad de réplicas de `word_counter`.
 
 ## Ejecución y pruebas
 

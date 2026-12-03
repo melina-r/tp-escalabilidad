@@ -29,11 +29,16 @@ def test_batch_result_round_trips_mixed_data_results():
 @pytest.mark.parametrize(
     "items",
     [
-        [],
         [EofResult("client_1")],
         [WordCount("another_client", "word", 1)],
     ],
 )
-def test_batch_result_rejects_empty_eof_and_mismatched_client_items(items):
+def test_batch_result_rejects_eof_and_mismatched_client_items(items):
     with pytest.raises(ValueError):
         BatchResult("client_1", items, "test/0")
+
+
+def test_empty_batch_roundtrips():
+    """Las etapas stateless mandan batches vacíos para que el receptor cuente."""
+    decoded = from_bytes(BatchResult("client_1", [], "gateway/3.0", emitter_id=0).to_tlv())
+    assert (decoded.results, decoded.batch_id, decoded.emitter_id) == ([], "gateway/3.0", 0)

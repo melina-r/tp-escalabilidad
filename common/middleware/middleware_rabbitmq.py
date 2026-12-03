@@ -156,7 +156,6 @@ class _MessageMiddlewareRabbitMQBase:
                 )
 
         try:
-
             self.channel.basic_qos(prefetch_count=1)
             queue_name = self.queue_name
             if queue_name is None:
