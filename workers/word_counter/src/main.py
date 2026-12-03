@@ -39,9 +39,9 @@ class WordCounter:
                 ))
 
     def _process_eof(self, client_id):
-        counts = self._emitted.pop(client_id, {})
+        batches = self._emitted.pop(client_id, {})
         for target, data_output_exchange in enumerate(self.data_output_exchange):
-            eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=counts.get(target, 0)).to_tlv()
+            eof = partial_results.EofResult(client_id, emitter_id=ID, emitted=len(batches.get(target, set()))).to_tlv()
             data_output_exchange.send(eof)
 
     def process_data_message(self, body, ack, nack):
@@ -69,10 +69,10 @@ class WordCounter:
                     target = crc32(word.encode("utf-8")) % len(self.data_output_exchange)
                     items_by_target.setdefault(target, []).append(wc)
             for target, items in items_by_target.items():
+                batch_id = f"{result.batch_id}.{target}"
                 self.data_output_exchange[target].send(
-                    partial_results.BatchResult(result.client, items, f"{result.batch_id}.{target}", emitter_id=ID).to_tlv())
-                counts = self._emitted.setdefault(result.client, {})
-                counts[target] = counts.get(target, 0) + 1
+                    partial_results.BatchResult(result.client, items, batch_id, emitter_id=ID).to_tlv())
+                self._emitted.setdefault(result.client, {}).setdefault(target, set()).add(batch_id)
         else:
             logging.error(f"Unknown message type: {type(result)}")
             ack()

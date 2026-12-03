@@ -47,8 +47,8 @@ class MeanState:
                 self.expected[result.emitter_id] = result.emitted
             return
         if isinstance(result, partial_results.BatchResult):
-            if result.emitter_id >= 0:
-                self.received[result.emitter_id] = self.received.get(result.emitter_id, 0) + 1
+            if result.emitter_id >= 0 and result.batch_id is not None:
+                self.received.setdefault(result.emitter_id, set()).add(result.batch_id)
             for item in result.results:
                 if item.year <= 2020:
                     self.sum += item.word_count
@@ -60,7 +60,7 @@ class MeanState:
     def is_complete(self, upstream_amount):
         if len(self.eof_emitters) < upstream_amount:
             return False
-        return all(self.received.get(e, 0) >= n for e, n in self.expected.items())
+        return all(len(self.received.get(e, set())) >= n for e, n in self.expected.items())
 
     def to_bytes(self) -> bytes:
         emitters = sorted(self.eof_emitters)
@@ -70,8 +70,10 @@ class MeanState:
         for e, n in self.expected.items():
             parts.append(EMITTER.pack(e) + EMITTER.pack(n))
         parts.append(EMITTER.pack(len(self.received)))
-        for e, n in self.received.items():
-            parts.append(EMITTER.pack(e) + EMITTER.pack(n))
+        for e, ids in self.received.items():
+            parts.append(EMITTER.pack(e) + EMITTER.pack(len(ids)))
+            for id in ids:
+                parts.append(EMITTER.pack(id))
         return b"".join(parts)
 
     @staticmethod
@@ -97,7 +99,8 @@ class MeanState:
         received = {}
         for _ in range(take(EMITTER)):
             e = take(EMITTER)
-            received[e] = take(EMITTER)
+            count = take(EMITTER)
+            received[e] = {take(EMITTER) for _ in range(count)}
         if pos != len(data):
             raise CorruptRecordError(f"mean state has {len(data) - pos} trailing bytes")
         return MeanState(sum_, n, emitters, expected, received)
