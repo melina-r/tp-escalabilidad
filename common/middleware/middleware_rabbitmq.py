@@ -1,7 +1,8 @@
 import logging
-import pika
 import threading
 import time
+
+import pika
 from pika.exceptions import AMQPConnectionError, ConnectionWrongStateError
 
 from .middleware import (
@@ -11,7 +12,6 @@ from .middleware import (
     MessageMiddlewareMessageError,
     MessageMiddlewareQueue,
 )
-
 
 HEARTBEAT_SECONDS = 600
 SIBLING_SERVICE_INTERVAL_SECONDS = 1.0
@@ -33,7 +33,9 @@ class _ConnectionRegistry:
 
     def register(self, middleware):
         with self._lock:
-            self._by_thread.setdefault(middleware.owner_thread_id, []).append(middleware)
+            self._by_thread.setdefault(middleware.owner_thread_id, []).append(
+                middleware
+            )
 
     def unregister(self, middleware):
         with self._lock:
@@ -73,7 +75,7 @@ class _MessageMiddlewareRabbitMQBase:
                 pika.ConnectionParameters(host=host, heartbeat=HEARTBEAT_SECONDS)
             )
             self.channel = self.connection.channel()
-            # Publisher confirmes, TODO: chequear performance
+
             self.channel.confirm_delivery()
         except AMQPConnectionError:
             raise MessageMiddlewareDisconnectedError()
@@ -154,18 +156,14 @@ class _MessageMiddlewareRabbitMQBase:
                 )
 
         try:
-            # prefetch_count=1 es parte del contrato de EOF (common/utils/eof_token.py):
-            # garantiza que una réplica no recibe el token EOF hasta ackear su
-            # mensaje anterior. No subirlo sin rediseñar la propagación de EOF.
+
             self.channel.basic_qos(prefetch_count=1)
             queue_name = self.queue_name
             if queue_name is None:
                 raise MessageMiddlewareMessageError(
                     "Cannot consume from a RabbitMQ connection without a queue"
                 )
-            self.channel.basic_consume(
-                queue=queue_name, on_message_callback=callback
-            )
+            self.channel.basic_consume(queue=queue_name, on_message_callback=callback)
             # Sólo se atienden hermanas si consumimos en el hilo dueño: si esta
             # conexión se creó en otro hilo, sus hermanas no son nuestras.
             if self.consumer_thread_id == self.owner_thread_id:
@@ -201,9 +199,7 @@ class _MessageMiddlewareRabbitMQBase:
                         self.queue_name,
                         threading.get_ident(),
                     )
-                    self.connection.add_callback_threadsafe(
-                        self.channel.stop_consuming
-                    )
+                    self.connection.add_callback_threadsafe(self.channel.stop_consuming)
 
                 except ConnectionWrongStateError:
                     logging.warning(
@@ -256,7 +252,9 @@ class _MessageMiddlewareRabbitMQBase:
             raise MessageMiddlewareCloseError() from e
 
 
-class MessageMiddlewareQueueRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMiddlewareQueue):
+class MessageMiddlewareQueueRabbitMQ(
+    _MessageMiddlewareRabbitMQBase, MessageMiddlewareQueue
+):
     def __init__(self, host, queue_name):
         super().__init__(host)
         self.queue_name = queue_name
@@ -281,7 +279,9 @@ class MessageMiddlewareQueueRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMidd
             raise MessageMiddlewareMessageError() from e
 
 
-class MessageMiddlewareExchangeRabbitMQ(_MessageMiddlewareRabbitMQBase, MessageMiddlewareExchange):
+class MessageMiddlewareExchangeRabbitMQ(
+    _MessageMiddlewareRabbitMQBase, MessageMiddlewareExchange
+):
     def __init__(self, host, exchange_name, routing_keys, queue_name=None):
 
         super().__init__(host)

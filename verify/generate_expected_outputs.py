@@ -67,7 +67,9 @@ def _iter_parquet_rows(path):
         for row in record_batch.to_pylist():
             yield {
                 "abstract": "" if row.get("abstract") is None else str(row["abstract"]),
-                "date_modified": "" if row.get("date_modified") is None else str(row["date_modified"]),
+                "date_modified": ""
+                if row.get("date_modified") is None
+                else str(row["date_modified"]),
                 "in_language": _parse_language(row.get("in_language")),
                 "url": "" if row.get("url") is None else str(row["url"]),
             }
@@ -144,9 +146,7 @@ def generate_expected_outputs(input_path, output_dir=None):
     if historical_article_count:
         historical_average = historical_word_total / historical_article_count
         long_articles = [
-            (url, count)
-            for url, count in recent_articles
-            if count > historical_average
+            (url, count) for url, count in recent_articles if count > historical_average
         ]
     else:
         historical_average = None
@@ -217,11 +217,12 @@ def main():
         f"extensos={result['long_articles']}"
     )
     if result["historical_average"] is None:
-        print("No hay abstracts históricos válidos; no se generaron artículos extensos.")
+        print(
+            "No hay abstracts históricos válidos; no se generaron artículos extensos."
+        )
     else:
         print(
-            "Promedio histórico de palabras únicas: "
-            f"{result['historical_average']:.6f}"
+            f"Promedio histórico de palabras únicas: {result['historical_average']:.6f}"
         )
     return 0
 

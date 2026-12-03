@@ -4,7 +4,9 @@ from common.protocol import partial_results
 
 from .wal import CorruptRecordError
 
-HEADER = struct.Struct("!I")  # [ cantidad de emisores ] ([ emitter_id u32 ] * n) [ cantidad de palabras ]
+HEADER = struct.Struct(
+    "!I"
+)  # [ cantidad de emisores ] ([ emitter_id u32 ] * n) [ cantidad de palabras ]
 WORD = struct.Struct("!QQQ")  # [ count, en, fr ] tras [ largo u32 ][ palabra utf-8 ]
 
 
@@ -38,6 +40,7 @@ class CountState:
             total[2] += item.lang.get("fr", 0)
 
     def is_complete(self, upstream_amount):
+        """Devuelve True si se recibieron todos los EOF esperados y todos los batches de cada emisor."""
         if len(self.eof_emitters) < upstream_amount:
             return False
         return all(len(self.received.get(e, ())) >= n for e, n in self.expected.items())
@@ -46,6 +49,7 @@ class CountState:
         return f"words={len(self.words)} eofs={sorted(self.eof_emitters)}"
 
     def to_bytes(self) -> bytes:
+        """Serializa el estado a bytes para persistirlo en el WAL."""
         emitters = sorted(self.eof_emitters)
         parts = [HEADER.pack(len(emitters))]
         parts.extend(HEADER.pack(e) for e in emitters)
@@ -64,9 +68,9 @@ class CountState:
             parts.append(HEADER.pack(len(encoded)) + encoded + WORD.pack(*counts))
         return b"".join(parts)
 
-
     @staticmethod
     def from_bytes(data: bytes) -> "CountState":
+        """Deserializa el estado desde bytes. Lanza CorruptRecordError si está truncado o corrupto."""
         pos = 0
 
         def take(fmt):
@@ -90,7 +94,7 @@ class CountState:
                 (length,) = take(HEADER)
                 if pos + length > len(data):
                     raise CorruptRecordError(f"count state id past end at {pos}")
-                ids.add(data[pos:pos + length].decode("utf-8"))
+                ids.add(data[pos : pos + length].decode("utf-8"))
                 pos += length
             received[e] = ids
         words = {}
@@ -98,9 +102,11 @@ class CountState:
             (length,) = take(HEADER)
             if pos + length > len(data):
                 raise CorruptRecordError(f"count state word past end at {pos}")
-            word = data[pos:pos + length].decode("utf-8")
+            word = data[pos : pos + length].decode("utf-8")
             pos += length
             words[word] = list(take(WORD))
         if pos != len(data):
-            raise CorruptRecordError(f"count state has {len(data) - pos} trailing bytes")
+            raise CorruptRecordError(
+                f"count state has {len(data) - pos} trailing bytes"
+            )
         return CountState(words, emitters, expected, received)

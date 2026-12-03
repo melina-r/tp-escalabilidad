@@ -1,6 +1,7 @@
 import os
 import struct
-from typing import Iterator, Protocol
+from collections.abc import Iterator
+from typing import Protocol
 
 from .atomic import atomic_write
 from .wal import ID_LEN, WAL, CorruptRecordError, decode_body, encode, read_record
@@ -25,16 +26,6 @@ class PersistentState(Protocol):
 
 class StateStore:
     """Estado durable de un cliente en un nodo stateful: snapshot + WAL.
-
-    Uso típico:
-        store = StateStore(f"/state/{node}/{client}")
-        state = store.recover(MeanState())
-        # por cada batch:
-        if not store.is_processed(batch_id):
-            state.apply(payload)
-            store.log(batch_id, payload)   # durable antes de ackear
-        # cada tanto:
-        store.checkpoint(state)
 
     Con `keep_log=True` el WAL es append-only: checkpoint() no lo vacía y el
     snapshot guarda el offset hasta donde está aplicado. Sirve para nodos que
@@ -128,7 +119,7 @@ class StateStore:
             pos += ID_LEN.size
             if pos + id_len > len(body):
                 raise CorruptRecordError(f"snapshot id past end at {pos}")
-            ids.add(body[pos:pos + id_len].decode("utf-8"))
+            ids.add(body[pos : pos + id_len].decode("utf-8"))
             pos += id_len
         return offset, ids, body[pos:]
 

@@ -1,16 +1,17 @@
-import os
-import sys
-import logging
-import json
 import csv
 import glob
+import json
+import logging
+import os
 import queue
-import socket
 import signal
+import socket
+import sys
 import threading
 import time
 import uuid
 from contextlib import ExitStack
+
 import pyarrow.parquet as pq
 
 from common.persistence import WAL, atomic_write
@@ -18,7 +19,9 @@ from common.persistence.utils import fsync_dir
 from common.protocol import external_protocol as ext
 from common.utils.logger import setup_logging
 
-INPUT_FILE = os.environ.get("INPUT_FILE", "/app/datasets/wikipedia_articles_small.parquet")
+INPUT_FILE = os.environ.get(
+    "INPUT_FILE", "/app/datasets/wikipedia_articles_small.parquet"
+)
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "/output")
 STATE_DIR = os.environ.get("STATE_DIR", "/state")
 SERVER_HOST = os.environ.get("SERVER_HOST", "gateway")
@@ -34,8 +37,6 @@ RESULT_LOG_EVERY = int(os.environ.get("RESULT_LOG_EVERY", 100))
 RECONNECT_DELAY = float(os.environ.get("RECONNECT_DELAY", 1))
 CONNECT_TIMEOUT = float(os.environ.get("CONNECT_TIMEOUT", 10))
 
-# Cada cuántos batches subidos se persiste next_seq. Si queda atrasado sólo se
-# reenvían batches que el pipeline deduplica.
 SEQ_SAVE_EVERY = int(os.environ.get("SEQ_SAVE_EVERY", 50))
 
 
@@ -90,18 +91,22 @@ class RunState:
         atomic_write(self.run_path, json.dumps(self.run).encode("utf-8"))
 
     def add_results(self, results):
-        """Durable al volver. `received` avanza recién ahí."""
+        """Agrega un batch de resultados al WAL y actualiza el contador de recibidos."""
         self.wal.append("", json.dumps(results).encode("utf-8"))
         self.wal.sync()
         self.received += 1
 
     def results(self):
+        """Devuelve los resultados almacenados en el WAL como (query_id, fields)
+        sin cargar todo en memoria. Se puede llamar varias veces, siempre devuelve lo mismo."""
         for _, payload in self.wal.replay():
             yield from json.loads(payload)
 
     def clear(self):
+        """Borra todo el estado de la ejecución: run.json y results.wal. Se llama cuando
+        el gateway confirma que olvidó la ejecución."""
         self.wal.close()
-        # run.json primero: es el que hace que la corrida exista.
+        # run.json primero: es el que hace que la ejecución exista.
         os.remove(self.run_path)
         fsync_dir(os.path.dirname(self.run_path))
         if os.path.exists(self.wal_path):
@@ -109,7 +114,6 @@ class RunState:
 
 
 class Client:
-
     def __init__(self, state):
         self.state = state
         self.closed = False
@@ -136,6 +140,7 @@ class Client:
                 pass
 
     def _connect(self, done=False):
+        """Conecta al servidor y se prepara para enviar datos."""
         run = self.state.run
         try:
             self.server_socket = socket.create_connection(
@@ -150,6 +155,7 @@ class Client:
             raise ConnectionLost(f"connecting: {e!r}") from e
         if self.closed:  # la señal llegó antes de que hubiera un socket que cerrar
             raise ConnectionLost("shutdown")
+
         # Se fija en la primera conexión: con otro tamaño, el mismo seq
         # identificaría a otros artículos.
         if run["batch_size"] is None:
@@ -169,6 +175,7 @@ class Client:
         self._signal_handlers.clear()
 
     def _send_and_wait(self, msg_type, *args):
+        """Envía un mensaje y espera el ACK. Si se cae la conexión, lanza ConnectionLost."""
         try:
             ext.send_msg(self.server_socket, msg_type, *args)
         except OSError as e:
@@ -177,6 +184,8 @@ class Client:
             raise ConnectionLost("waiting for ACK")
 
     def _serialize_value(self, value):
+        """Serializa un valor de artículo para enviarlo al gateway. Se asegura de que sea
+        un string UTF-8. Los dicts y listas se serializan como JSON."""
         if value is None:
             return ""
         if isinstance(value, str):
@@ -186,6 +195,8 @@ class Client:
         return str(value)
 
     def _sender(self):
+        """Sube los artículos al gateway. Se ejecuta en un hilo aparte para no bloquear
+        la recepción de resultados. Si se cae la conexión, termina y lo maneja run()."""
         try:
             self._upload()
         except ConnectionLost:
@@ -197,6 +208,7 @@ class Client:
                 self._shutdown()
 
     def _upload(self):
+        """Sube los artículos al gateway."""
         run = self.state.run
         if run["uploaded"]:
             return
@@ -214,7 +226,14 @@ class Client:
         for i, path in enumerate(paths, 1):
             logging.info(f"Processing {path}")
             done_gb += os.path.getsize(path) / 1e9
-            logging.info("[%d/%d] %.2f/%.2f GB (%.0f%%)", i, len(paths), done_gb, total_gb, done_gb / total_gb * 100)
+            logging.info(
+                "[%d/%d] %.2f/%.2f GB (%.0f%%)",
+                i,
+                len(paths),
+                done_gb,
+                total_gb,
+                done_gb / total_gb * 100,
+            )
             parquet_file = pq.ParquetFile(path)
             for record_batch in parquet_file.iter_batches(batch_size=run["batch_size"]):
                 if seq >= run["next_seq"]:
@@ -302,8 +321,8 @@ class Client:
         logging.info("Received all results. Per query: %s", counts)
 
     def run(self):
-        """Corre (o retoma) hasta tener los CSV y que el gateway confirme que olvidó
-        la corrida. Reconecta las veces que haga falta."""
+        """Se ejecuta (o retoma) hasta tener los CSV y que el gateway confirme que olvidó
+        la ejecución. Reconecta las veces que haga falta."""
         while not self.closed:
             run = self.state.run
             try:
@@ -323,7 +342,9 @@ class Client:
                 logging.warning("Conexión con el gateway perdida (%s), reintentando", e)
                 time.sleep(RECONNECT_DELAY)
             except ext.RunAborted:
-                logging.warning("El gateway abortó la ejecución %s, empieza otra", run["run_id"])
+                logging.warning(
+                    "El gateway abortó la ejecución %s, empieza otra", run["run_id"]
+                )
                 state_dir = os.path.dirname(self.state.run_path)
                 self.state.clear()
                 self.state = RunState(state_dir, run["input_file"])

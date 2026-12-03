@@ -6,14 +6,18 @@ import threading
 HEARTBEAT_PORT = int(os.getenv("HEARTBEAT_PORT", "9500"))
 PONG = b"PONG"
 
+
 def _create_socket():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", HEARTBEAT_PORT))
     return sock
 
+
 _running = False
+
+
 def _responder_loop(sock):
-  
+
     while _running:
         try:
             data, address = sock.recvfrom(1024)
@@ -23,8 +27,10 @@ def _responder_loop(sock):
         except OSError:
             break
 
+
 _socket = None
 _thread = None
+
 
 def start():
     global _socket, _thread, _running
@@ -35,6 +41,7 @@ def start():
     _thread.start()
     logging.info(f"Heartbeat responder listening on UDP port {HEARTBEAT_PORT}")
 
+
 def stop():
     global _socket, _thread, _running
     _running = False
@@ -44,5 +51,5 @@ def stop():
     if _socket:
         _socket.close()
         _socket = None
-    
+
     logging.info("Heartbeat responder stopped")
