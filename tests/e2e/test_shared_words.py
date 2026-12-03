@@ -8,7 +8,7 @@ El flujo esperado es:
 2. El worker YearFilter lo reenvía al worker WordCleaner.
 3. El worker WordCleaner elimina stopwords, parsea a minúsculas y separa las palabras. Luego, envía un struct CleanedWords con la lista de palabras al worker WordCounter.
 4. El worker WordCounter cuenta las palabras y envía un struct WordCount con la cantidad de apariciones de cada palabra y el idioma en el que fue encontrada al worker CountAggregation.
-5. El worker CountAggregation acumula la cantidad de apariciones por palabra y por idioma. Al recibir un EofResult de cada WordCounter, emite un struct WordCount por cada palabra contada al worker Join.
+5. El worker CountAggregation acumula la cantidad de apariciones por palabra y por idioma. Al recibir el EofResult y todos los batches que promete, emite un struct WordCount por cada palabra contada al worker Join.
 6. El worker Join recibe los WordCount de CountAggregation y genera un struct SharedWords con las palabras compartidas entre artículos en inglés y francés. Luego, envía este struct al gateway.
 
 Como ejecutar el test:

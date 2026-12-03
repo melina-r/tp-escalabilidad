@@ -9,7 +9,9 @@ atender varias corridas concurrentes.
 
 1. El cliente abre una sesión mediante el handshake del protocolo externo.
 2. El gateway recibe batches de artículos, valida los campos requeridos y los
-   publica como resultados parciales en la cola de entrada de RabbitMQ.
+   publica como resultados parciales en la cola de entrada de RabbitMQ. Al
+   terminar el upload publica un EOF con el total de batches que informó el
+   cliente; cada etapa cuenta contra ese total.
 3. Un dispatcher consume los resultados de la cola de salida, los transforma
    al protocolo TCP del cliente y los guarda en el outbox durable de esa sesión.
 4. Cuando llegan los EOF esperados y todos los batches, el gateway envía los
@@ -74,8 +76,7 @@ tienen los defaults indicados si no se definen.
 | `OUTPUT_QUEUE` | Obligatoria; compose: `results_queue` | Cola desde la que el gateway consume resultados del pipeline. |
 | `SERVER_HOST` | `0.0.0.0` | Dirección local donde escucha el servidor TCP. |
 | `SERVER_PORT` | `8080` | Puerto TCP del servidor. |
-| `YEAR_FILTER_AMOUNT` | `1`; compose: `4` | Cantidad de réplicas de `year_filter`; se usa para calcular `QUERY_COUNT` si no se define. |
-| `QUERY_COUNT` | `YEAR_FILTER_AMOUNT + 2` | Cantidad de mensajes EOF que el gateway espera antes de considerar completa una corrida. Ajustala si cambia la topología de etapas o réplicas. |
+| `QUERY_COUNT` | `3`; compose: `3` | EOFs que el gateway espera por cliente: uno de `year_filter`, uno de `mean_aggregation` y uno de `join`. Ajustala si cambian las etapas que le envían resultados. |
 | `BATCH_SIZE` | `100` | Cantidad de artículos por batch negociada con el cliente durante el handshake. |
 | `HANDSHAKE_TIMEOUT` | `5` segundos | Tiempo máximo para recibir el handshake inicial del cliente. |
 | `WORKER_POOL_SIZE` | Cantidad de CPU disponible (o `4`) | Número de procesos del pool que procesan las solicitudes de carga de clientes. |
@@ -85,9 +86,8 @@ tienen los defaults indicados si no se definen.
 | `PYTHONUNBUFFERED` | `1` en compose | Emite los logs de Python sin buffering. |
 
 Los valores específicos del despliegue están en `environment` dentro de
-`docker-compose.yaml`. Si se modifica el número de réplicas o las etapas del
-pipeline, verificá que `QUERY_COUNT` coincida con los EOF que recibirá el
-gateway.
+`docker-compose.yaml`. `QUERY_COUNT` depende de las etapas que envían resultados,
+no de la cantidad de réplicas de cada una.
 
 ## Reconexión y persistencia
 

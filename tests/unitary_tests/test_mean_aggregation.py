@@ -2,14 +2,14 @@
 
 Mean Aggregation Tests
 Este worker recibe los ArticleWordCount y los suma según el artículo.
-Cuando recibe todos los EOF de los upstreams, calcula el promedio de los articulos anteriores a 2020 y para cada articulo con año mayor a 2020, si supera el promedio emite un struct LongArticle con url y fecha de modificación.
+Cuando recibe los EOF esperados y todos los batches que prometen, calcula el promedio de los articulos anteriores a 2020 y para cada articulo con año mayor a 2020, si supera el promedio emite un struct LongArticle con url y fecha de modificación.
 
 Funcionamiento esperado:
 - Recibe structs de tipo ArticleWordCount y EofResult.
 - Para cada ArticleWordCount, acumula la cantidad de palabras por artículo.
 - Si recibe un articulo con año menor o igual a 2020 actualiza los contadores de cantidad de palabras y cantidad de articulos.
 - Si recibe un articulo con año mayor a 2020, lo almacena para su posterior evaluación.
-- Al recibir un EofResult, verifica si ya recibió un Eof de todos los upstreams. Si es así, calcula el promedio de palabras por artículo para los artículos hasta 2020 y emite un struct LongArticle por cada artículo con año mayor a 2020 que supere el promedio.
+- Al recibir un EofResult, verifica si ya recibió los EOF esperados y todos los batches que prometen. Si es así, calcula el promedio de palabras por artículo para los artículos hasta 2020 y emite un struct LongArticle por cada artículo con año mayor a 2020 que supere el promedio.
 
 """
 import pytest
@@ -180,7 +180,8 @@ def test_mean_aggregation_without_articles_before_2020(mean_aggregation_setup):
 # ------------------------------------------------------------- MeanState
 
 from common.persistence.wal import CorruptRecordError
-from workers.mean_aggregation.src.main import MeanState, eof_record_id
+from common.persistence.stateful_node import eof_record_id
+from workers.mean_aggregation.src.main import MeanState
 
 
 def _state_tuple(state):

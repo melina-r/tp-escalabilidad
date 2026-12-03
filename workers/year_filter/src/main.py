@@ -12,6 +12,7 @@ from common.protocol.partial_results import (
     EofResult,
     from_bytes,
 )
+from common.utils import heartbeat
 from common.utils.logger import setup_logging
 
 MOM_HOST = os.environ.get("MOM_HOST", "localhost")

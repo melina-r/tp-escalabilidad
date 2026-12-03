@@ -4,16 +4,15 @@ from common.protocol import partial_results
 
 from .wal import CorruptRecordError
 
-HEADER = struct.Struct(
-    "!I"
-)  # [ cantidad de emisores ] ([ emitter_id u32 ] * n) [ cantidad de palabras ]
+HEADER = struct.Struct("!I")  # ids, cantidades y largos
 WORD = struct.Struct("!QQQ")  # [ count, en, fr ] tras [ largo u32 ][ palabra utf-8 ]
 
 
 class CountState:
     """Estado persistente de un cliente (PersistentState del StateStore).
 
-    Suma de conteos por palabra y emisores de EOF vistos. No guarda el cliente:
+    Suma de conteos por palabra, emisores de EOF vistos y, por emisor, los batches
+    prometidos (expected) y los batch_id recibidos (received). No guarda el cliente:
     cada StateStore ya es de un solo cliente. Lo usan CountAggregation y Join.
     """
 

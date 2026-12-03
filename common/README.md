@@ -25,7 +25,8 @@ Los servicios que usan `common` también instalan sus propias dependencias.
   `CleanedWords`, `WordCount`, `Top20`, `EofResult`, entre otros), con métodos
   `to_tlv()` y `from_bytes()` para convertirlos desde y hacia bytes.
   `BatchResult` agrupa varios resultados del mismo cliente y `EofResult`
-  señala el fin de los datos de un emisor.
+  señala el fin de los datos de un emisor y cuántos batches emitió
+  (`emitted`).
 - `external_protocol.py`: protocolo TCP entre el cliente y el gateway. Incluye
   mensajes de artículos y resultados, batches, ACKs, fin de registros,
   handshake y detección de ejecuciones abortadas.
@@ -42,6 +43,18 @@ decoded = from_bytes(result.to_tlv())
 `internal_protocol` y `partial_results` son para el formato interno del
 pipeline; `external_protocol` se usa para la conexión TCP cliente-gateway. No
 son formatos intercambiables.
+
+#### Cierre de un cliente por conteo
+
+El receptor cierra a un cliente cuando recibió los EOF esperados y, por cada
+emisor, los `emitted` batches con `batch_id` distinto que prometió. No importa
+el orden de llegada, así que las réplicas no se coordinan entre sí ni republican
+el EOF en su propia cola.
+
+Las réplicas de una etapa stateless comparten la cola de entrada y se presentan
+todas con `SHARED_EMITTER_ID`: para el receptor son un único emisor. Por eso
+deben emitir un batch por cada batch de entrada, aunque quede vacío, y publicar
+antes del `ack`. Las etapas stateful usan su propio `ID` como emisor.
 
 ### `common.middleware`
 
@@ -86,7 +99,7 @@ Proporciona persistencia local para recuperación tras reinicios:
 - `StatefulNode` implementa el ciclo común de un worker con estado por cliente:
   deduplicación, recuperación, checkpoints y finalización.
 - `CountState` es un estado persistente especializado para acumulaciones de
-  conteos de palabras y seguimiento de emisores.
+  conteos de palabras y de los batches recibidos de cada emisor.
 
 Los exports principales están disponibles así:
 
@@ -99,18 +112,10 @@ Docker montado en `/state`) para que sobreviva al reemplazo del contenedor.
 
 ### `common.utils`
 
-- `eof_token.py`: `EofTokenBarrier` propaga EOF y abortos entre réplicas que
-  comparten una cola de entrada, y determina cuándo una etapa terminó de
-  procesar un cliente.
 - `heartbeat.py`: inicia y detiene un responder UDP `PONG`; el puerto se
   configura con `HEARTBEAT_PORT` (por defecto, `9500`).
 - `logger.py`: `setup_logging()` configura el logging común con formato y
   niveles por severidad.
-
-Para usar `EofTokenBarrier`, el callback debe invocar `on_token` o `on_abort`
-antes de confirmar el mensaje. La barrera depende de que RabbitMQ preserve el
-orden en la cola compartida: mantener `prefetch_count=1` y publicar antes del
-`ack` es parte de esa garantía.
 
 ## Pruebas
 

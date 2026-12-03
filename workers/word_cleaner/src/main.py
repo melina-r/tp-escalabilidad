@@ -8,6 +8,7 @@ from nltk.corpus import stopwords
 
 from common import middleware
 from common.protocol import partial_results
+from common.utils import heartbeat
 from common.utils.logger import setup_logging
 
 MOM_HOST = os.getenv("MOM_HOST", "localhost")

@@ -29,8 +29,8 @@ EMITTER = struct.Struct("!I")  # [ emitter_id ]
 class MeanState:
     """Estado persistente de un cliente (PersistentState del StateStore).
 
-    Es una proyección del log: suma y cantidad de artículos hasta 2020, y los
-    emisores de EOF vistos. Los artículos de 2021 en adelante no se guardan
+    Es una proyección del log: suma y cantidad de artículos hasta 2020, emisores de
+    EOF vistos y, por emisor, los batches prometidos y recibidos. Los artículos de 2021 en adelante no se guardan
     acá: la emisión final los relee del log.
     """
 

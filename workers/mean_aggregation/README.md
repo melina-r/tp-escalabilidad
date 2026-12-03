@@ -9,7 +9,7 @@ estrictamente mayor que ese promedio.
 - Entrada: exchange `AGGREGATION_PREFIX`, en la cola de esta réplica.
 - Recibe `ArticleWordCount` con URL, año y cantidad de palabras.
 - Acumula suma y cantidad de artículos con año `<= 2020`.
-- Cuando recibe los EOF esperados, recorre los registros persistidos y emite
+- Cuando recibió el EOF y los `emitted` batches que promete, recorre los registros persistidos y emite
   los artículos con año `>= 2021` y conteo `> promedio histórico`.
 - Si no hay artículos hasta 2020, el promedio no está definido: registra una
   advertencia y no emite artículos largos.
@@ -28,14 +28,14 @@ Los valores de Compose corresponden al compose principal, ubicado en la raíz.
 | `ID` | `0` | `0`–`1` | Identificador único de esta réplica. |
 | `MOM_HOST` | `localhost` | `rabbitmq` | Host del broker RabbitMQ. |
 | `OUTPUT_QUEUE` | `mean_aggregation_queue` | `results_queue` | Cola de resultados para el gateway. |
-| `UPSTREAM_AMOUNT` | `0` | `2` | Cantidad de réplicas upstream cuyos EOF debe recibir. |
+| `UPSTREAM_AMOUNT` | `0` | `1` | Emisores cuyos EOF debe recibir. Es `1` porque las réplicas de `article_word_counter` comparten `SHARED_EMITTER_ID`. |
 | `AGGREGATION_PREFIX` | `mean_aggregation` | `mean_aggregation` | Exchange de entrada y prefijo de la cola por réplica. |
 | `BATCH_SIZE` | `100` | `100` (default del código) | Máximo de artículos por batch de salida. |
 | `STATE_DIR` | `/state` | `/state` | Directorio del estado durable por cliente. |
 | `CHECKPOINT_INTERVAL` | `100` | `100` (default del código) | Mensajes procesados entre checkpoints. |
 | `HEARTBEAT_PORT` | `9500` | `9500` | Puerto UDP del responder de heartbeat. |
 
-`UPSTREAM_AMOUNT` debe coincidir con las réplicas de
+`UPSTREAM_AMOUNT` no depende de la cantidad de réplicas de
 `article_word_counter`; `AGGREGATION_PREFIX` debe coincidir con su configuración
 de salida.
 
